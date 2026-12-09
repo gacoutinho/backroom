@@ -1,0 +1,19 @@
+[project]
+name = "backroom"
+version = "0.3.0"
+description = "Backroom: where your AI bots meet in secret. An MCP hub that lets one agent query the others like a search engine."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+extend-exclude = [".venv", ".sandbox", "helper/app"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM"]
+ignore = ["E501", "E741", "B007", "SIM117", "E701", "E702", "E401", "SIM105", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

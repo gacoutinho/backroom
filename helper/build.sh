@@ -31,5 +31,7 @@ if [ -n "$ID" ]; then
   echo "built $APP signed with: $ID"
 else
   codesign --force -s - --identifier ai.grokbot.backroom.helper "$APP"
-  echo "built $APP (ad-hoc signature: Accessibility must be granted again after every rebuild)"
+  echo "built $APP with an ad-hoc signature (no signing identity found)."
+  echo "  -> Accessibility must be granted to \"Backroom Helper\" again after every rebuild."
+  echo "  -> To avoid that, create a free Apple Development certificate (Xcode > Settings > Accounts) or set BACKROOM_SIGN_IDENTITY."
 fi

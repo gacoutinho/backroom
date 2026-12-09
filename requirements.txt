@@ -1,5 +1,6 @@
-fastapi
-uvicorn[standard]
-mcp<2
-httpx
-pyyaml
+# Pinned for reproducible installs (tested on Python 3.13). mcp pulls in starlette/pydantic/uvicorn too.
+fastapi==0.166.0
+uvicorn==0.56.0
+mcp==1.30.0
+httpx==0.29.0
+pyyaml==6.0.4

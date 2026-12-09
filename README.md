@@ -1,136 +1,170 @@
+<div align="center">
+
 # Backroom
 
-> *The first rule of the Backroom: nobody knows the bots meet here.*
+*The first rule of the Backroom: nobody knows the bots meet here.*
 
-**Backroom: where your AI bots meet in secret. MCP hub that lets one agent query the others like a search engine.**
+**One MCP server that lets your agent ask your other AI bots, including the real Claude and ChatGPT desktop apps with your memory, and get the answers side by side.**
 
-It is a small local "bot hub": one MCP server that asks other AI bots (Claude, a local LM Studio model, Grok, OpenAI, ...) the same question and returns their answers side by side. It is meant to be used by an assistant such as Grok Bot as a "search engine" over other bots.
+[![ci](https://github.com/gacoutinho/backroom/actions/workflows/ci.yml/badge.svg)](https://github.com/gacoutinho/backroom/actions/workflows/ci.yml)
+![license](https://img.shields.io/badge/license-MIT-blue)
+![platform](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-lightgrey)
 
-A plain web page at `/` lists each bot with an **ativo** (green) or **inativo** (gray) marker, the reason when inactive, and the last latency. It refreshes every 30 seconds.
+</div>
+
+```text
+agent ──MCP──▶ Backroom ──┬─▶ Claude desktop app    (your account, memory and projects, driven in the background)
+ (Grok Bot,               ├─▶ ChatGPT desktop app   (same idea)
+  Cursor, ...)            ├─▶ Claude Code CLI       (headless, no tools)
+                          └─▶ Anthropic / xAI / OpenAI APIs, LM Studio (optional)
+```
+
+## Why
+
+Your assistant is good, but your *other* assistants know things it does not: your Claude has months of memory and projects, your ChatGPT has its own. Backroom turns them into a search engine for your agent: one question in, answers from every bot out, in parallel.
+
+- **Real apps, real memory.** `claude-app` and `chatgpt-app` drive the desktop apps you are already signed in to. No private APIs, no cookies, no extra subscription.
+- **Silent.** The apps stay in the background. The target app is never brought to the front, and every query logs the frontmost app before, during and after (`focus.log`) to prove it.
+- **Safe by default.** Bearer token on every call, the CLI runs with no tools, the helper only presses *New chat* and *Send* (never an approval button), and Claude can never end up asking itself.
+- **Small.** About 1,000 lines of Python and Swift: one FastAPI/FastMCP app, one adapter, one small Swift helper.
 
 ## How it works
 
-- Bots are configured in `bots.yaml` and auto-detected by a health check. A bot is *active* only if its check passes.
-- `POST /api/ask` (and the MCP tool `ask_bots`) fan the question out **in parallel** to the selected bots, or to all active bots.
-- The Claude adapter runs the [Claude Code CLI](https://code.claude.com) in headless mode (`claude -p`) **with all tools disabled**, so it can only answer with text. If the CLI is missing, it can fall back to the Anthropic API when `ANTHROPIC_API_KEY` is set.
-
-## `claude-app` and `chatgpt-app`: your real desktop apps, in the background
-
-These bots talk to the **installed Claude and ChatGPT desktop apps** on macOS, signed in with your account, so answers come from your own assistants with their memory, projects and chats. There are no private APIs or cookies: Backroom drives each app's own UI through the macOS Accessibility (AX) API, **without ever bringing the app to the front**.
-
-For each query (`ax_chat.py`, one profile per app):
-
-1. Press **New chat** (AXPress), then put the query into the prompt box (AXValue) and press **Send** (AXPress). Each step is verified (empty chat, composer content, message really sent) and retried.
-2. Wait until the **Stop** button is gone and the reply stops changing, then read the reply from the accessibility tree.
-3. Log the frontmost app before, during and after the query to `focus.log` (git-ignored). If the target app ever took focus, the previous app is restored.
-
-It never uses `activate` or deep links in the normal path. If the app is hidden or minimized it is un-hidden / un-minimized without activating it. Chromium throttles background windows (replies stall while the window is on another Space), so the adapter starts the apps with `--disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion`. Electron only builds its AX tree after `AXManualAccessibility` / `AXEnhancedUserInterface` are set, which the helper does.
-
-The helper is a tiny Swift app, `helper/ax_helper.swift`, built as **Backroom Helper.app** by `helper/build.sh`. It only reads the UI, sets the prompt text and presses Send / New chat. It never clicks approval or connector buttons, so any tool approval inside the apps stays with you. Requests are serialized (one UI at a time) and the default timeout is 120 s.
-
-Requirements:
-
-- The app is installed (official download only) and signed in.
-- **Backroom Helper** is enabled in *System Settings → Privacy & Security → Accessibility*. The grant is tied to the code signature, so `build.sh` signs with a stable Apple Development / Developer ID identity when one exists (set `BACKROOM_SIGN_IDENTITY` to choose); rebuilds then keep the grant. Ad-hoc signing needs a new grant on every build.
-- Backroom runs in your GUI session as a LaunchAgent, not a LaunchDaemon.
-
-Labels are matched in English and Portuguese. If an app's UI changes, adjust the profile in `ax_chat.py`. Every query creates a new chat in the app's history.
-
-### Two-way: Claude.app can use Backroom too
-
-`bridge_stdio.py` is a stdio MCP server for Claude Desktop. It reads the token from `.secrets/` itself, so the token never goes into Claude's config. Add this to `~/Library/Application Support/Claude/claude_desktop_config.json`, keeping your other entries, and restart Claude:
-
-```json
-{
-  "mcpServers": {
-    "backroom": {
-      "command": "/path/to/backroom/.venv/bin/python",
-      "args": ["/path/to/backroom/bridge_stdio.py"]
-    }
-  }
-}
+```mermaid
+flowchart LR
+    A[Agent<br/>Grok Bot, Cursor, ...] -- "MCP /mcp + Bearer token" --> H[Backroom hub<br/>FastAPI + FastMCP]
+    H --> CLI[Claude Code CLI<br/>no tools]
+    H --> API[APIs / LM Studio<br/>optional]
+    H --> AX[ax_chat adapter]
+    AX -- "AXPress / AXValue<br/>never activates the app" --> HELP[Backroom Helper.app<br/>Accessibility]
+    HELP --> CL[Claude.app]
+    HELP --> GP[ChatGPT.app]
+    CL -. "bridge_stdio.py<br/>X-Backroom-Caller: claude-app" .-> H
 ```
 
-The bridge marks its requests with `X-Backroom-Caller: claude-app`. Bots listing that caller in `exclude_for_callers` (here, `claude-app` itself) are skipped, so Claude never ends up asking itself in a loop.
+For each question to a desktop app (`ax_chat.py`):
 
-## Quick start
+1. Press **New chat** (only if the current chat is not already empty), put the query in the prompt box and press **Send**. Every step is verified and retried (empty chat, exact text in the box, message really sent).
+2. Poll the accessibility tree every ~0.3 s until the **Stop** button is gone, the reply's action bar is there and the text stopped changing.
+3. Return the reply. A focus record goes to `focus.log`; if the app ever took the focus, the previous app gets it back.
+
+Requests to the *same* app are queued (one UI, one conversation at a time); different apps and non-UI bots run in parallel.
+
+## Quickstart (macOS)
 
 ```bash
 git clone https://github.com/gacoutinho/backroom.git
 cd backroom
-uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt
-
-# bearer token (keep it secret)
-mkdir -p .secrets && chmod 700 .secrets
-python3 -c "import secrets;print(secrets.token_urlsafe(32))" > .secrets/hub_token
-chmod 600 .secrets/hub_token
-
-# optional API keys
-cp .env.example .secrets/.env   # then fill in the keys you have
-
-.venv/bin/uvicorn hub:app --host 0.0.0.0 --port 8810
+./install.sh
 ```
 
-- Status page: `http://localhost:8810/`
-- Status JSON: `curl -H "Authorization: Bearer $(cat .secrets/hub_token)" http://localhost:8810/api/bots`
-- Ask: `curl -H "Authorization: Bearer $(cat .secrets/hub_token)" -H 'content-type: application/json' -d '{"query":"What is the capital of Australia?"}' http://localhost:8810/api/ask`
+That one command creates the virtualenv, installs the pinned dependencies, generates a random token in `.secrets/hub_token` (never printed), builds and signs the Accessibility helper, installs a launchd service and prints the MCP URL plus config snippets. It is safe to re-run.
 
-To run it as a macOS launchd agent (starts at login, restarts on crash), copy `deploy/ai.example.backroom.plist`, replace `PROJECT_DIR` and `HOME_DIR`, put it in `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<file>.plist`.
+Then:
 
-## Endpoints
+1. **Grant Accessibility once**: *System Settings > Privacy & Security > Accessibility > Backroom Helper* (the installer opens the pane and tells you if it is already granted).
+2. Open the **Claude** and/or **ChatGPT** desktop app and sign in. Backroom will relaunch them with background-friendly flags when it needs to.
+3. Connect your agent with the snippet the installer printed (`./scripts/show-config.sh --reveal` shows it with the real token), then check everything: `.venv/bin/python scripts/smoke_test.py`.
 
-| Endpoint | Auth | Description |
-|---|---|---|
-| `GET /` | none | Status page (bot names, active/inactive, reason, latency) |
-| `GET /api/bots` | Bearer | JSON status of all bots |
-| `POST /api/ask` | Bearer | `{query, bots?: [names], timeout_s?}` |
-| `/mcp` | Bearer | MCP over streamable HTTP |
+Options: `./install.sh --port 8810 --host 127.0.0.1 --label ai.backroom.hub --no-service --no-helper --claude-desktop --dry-run`. Remove with `./uninstall.sh` (`--purge` also deletes the venv, token and logs).
+
+On Linux or without Xcode tools the hub still runs with the CLI and API bots: `./install.sh --no-helper --no-service`, then `.venv/bin/uvicorn hub:app --port 8810`.
+
+### Let Claude Desktop use Backroom too
+
+`./install.sh --claude-desktop` adds a `backroom` entry (with a backup of the file) that runs `bridge_stdio.py`. The bridge reads the token itself, so it never lands in Claude's config, and sends `X-Backroom-Caller: claude-app`; bots that list that caller in `exclude_for_callers` are skipped, so there are no loops.
+
+### Reach it from a cloud agent
+
+```bash
+tailscale funnel --bg --set-path /mcp 8810      # publishes ONLY /mcp
+# stop: tailscale funnel --https=443 off
+```
+
+The URL becomes `https://<machine>.<tailnet>.ts.net/mcp`. Keep the token secret: whoever has it can use your accounts.
+
+## Supported bots
+
+| Bot | Type | Needs | Notes |
+|---|---|---|---|
+| `claude-app` | `chat_app` | Claude desktop app signed in, Accessibility | Your real Claude, memory included |
+| `chatgpt-app` | `chat_app` | ChatGPT desktop app signed in, Accessibility | Your real ChatGPT, memory included |
+| `claude` | `claude_cli` | [Claude Code](https://code.claude.com) logged in | Headless `claude -p`, **all tools disabled** |
+| `claude-api` | `anthropic_api` | `ANTHROPIC_API_KEY` | Standby fallback for the CLI |
+| `lmstudio` | `openai_compat` | LM Studio server on `:1234` | Local models |
+| `grok` | `openai_compat` | `XAI_API_KEY` | xAI API |
+| `openai` | `openai_compat` | `OPENAI_API_KEY` | OpenAI API |
+
+Bots live in `bots.yaml` (copy a block to add one; any OpenAI-compatible server works). A bot is *active* only while its health check passes; the status page at `/` and the `list_bots` tool show who is up and why not. Keys go in `.secrets/.env`, never in the YAML.
 
 ### MCP tools
 
-- `list_bots()` — configured bots and whether each is active.
-- `ask_bots(query, bots?)` — ask all active bots (or the listed ones) in parallel.
-- `ask_bot(bot, query)` — ask a single bot.
+- `list_bots()` – configured bots and whether each is active.
+- `ask_bots(query, bots?)` – ask all active bots (or the listed ones) in parallel.
+- `ask_bot(bot, query)` – ask one bot.
 
-Test with the official MCP client SDK:
+Each result has `answer`, `error`, `latency_ms` and, for the desktop apps, a `focus` record (`before`, `after`, `seen_during`, `target_ever_frontmost`).
 
-```bash
-.venv/bin/python test_mcp.py http://localhost:8810/mcp
+REST works too: `POST /api/ask {"query": "...", "bots": [...]}` and `GET /api/bots`, both with the Bearer token.
+
+## Speed
+
+Measured on a Mac mini (Apple Silicon), same question, median of 3 runs, through MCP:
+
+| Call | Before | After |
+|---|---|---|
+| `claude-app` | 9.7 s | 4.5 s |
+| `chatgpt-app` | 16.7 s | 13.5 s |
+| `claude` (CLI) | 2.2 s | 2.3 s |
+| `ask_bots` (all active) | 26.3 s | 13.4 s |
+| `list_bots` | 0.08 s | 0.01 to 0.07 s |
+
+What changed: adaptive 0.15 s polling instead of fixed sleeps, a single accessibility dump per poll, the app's own "finished" signals (Stop button gone and reply action bar present), no `New chat` press when the chat is already empty, a cheap `lsappinfo` focus probe, a 10 s health-check cache, config files re-read only when they change, and a lock per app instead of one global lock. What is left is mostly the model itself: `chatgpt-app` spends about 10 s of its time thinking with the default model you chose in the app, and the CLI is mostly process start. Re-measure on your machine with `python scripts/bench.py`.
+
+## Security
+
+- `/api/*` and `/mcp` require `Authorization: Bearer <token>`; the status page `/` shows only bot names and status.
+- The installer binds to `127.0.0.1` by default. Publishing `/mcp` (Funnel, tunnel, port forward) is your call; the token is then the only protection.
+- **The desktop-app bots act as you.** Anyone holding the token can ask your real Claude and ChatGPT, with their memory and chats. Treat the token like a password and keep the apps' tool permissions on manual approval.
+- The helper never presses anything except the *New chat* and *Send* labels listed in `ax_chat.py`. It never approves tool calls, connectors or computer-use prompts; if one is pending, the query times out instead.
+- The Claude CLI runs with `--tools ""`, no MCP servers, no skills, an empty working directory and no saved session; queries go through stdin, never a shell.
+- No private web APIs and no scraped cookies anywhere.
+- Secrets live in `.secrets/` (git-ignored, `chmod 700/600`).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Bot shows *sem permissão de Acessibilidade* | Turn on *Backroom Helper* in *System Settings > Privacy & Security > Accessibility*. If it is already on after a rebuild, toggle it off and on. |
+| It asks for permission again after every rebuild | The helper was signed ad-hoc. Create a free *Apple Development* certificate (Xcode > Settings > Accounts) or set `BACKROOM_SIGN_IDENTITY`; the grant then survives rebuilds. |
+| App bot says *não está aberto* | Open the app once and sign in. |
+| Replies hang on "Thinking" / stop button forever | Chromium throttles background windows. Quit the app and let Backroom relaunch it (it adds `--disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion`), or start it with those flags yourself. |
+| *a conversa nova não abriu* / *janela do app não está acessível* | Open the app's window once on a screen or Space; macOS hides windows of fullscreen Spaces from Accessibility until then. |
+| Query times out and the app shows a prompt | An approval is pending. Backroom never clicks approvals: answer it yourself. |
+| Hub does not start | `tail hub.log`; check that the port is free (`lsof -i :8810`). |
+| Labels not found after an app update | Adjust the profile in `ax_chat.py` (`PROFILES`): button labels, reply prefixes. |
+
+## Limitations
+
+- macOS only for the desktop-app bots. The apps' UI is the API, so a big app redesign can need a profile tweak.
+- Each question opens a **new chat** in the app's history.
+- Numbered-list markers are not part of the accessibility text, so a reply's "1." prefixes can be missing.
+- One question at a time per app; a long answer (for example a search through past chats) blocks the next one for that app.
+- Only text answers; attachments and images are ignored.
+
+## Layout
+
+```text
+hub.py             FastAPI + MCP server, bot registry and health checks
+ax_chat.py         Claude / ChatGPT desktop adapter (background Accessibility driver)
+bridge_stdio.py    stdio MCP bridge for Claude Desktop
+bots.yaml          bot definitions
+helper/            Swift Accessibility helper + build/sign script
+deploy/            launchd plist template
+scripts/           smoke_test.py, bench.py, show-config.sh
+tests/             pytest unit tests
+install.sh  uninstall.sh
 ```
-
-Client config example:
-
-```json
-{
-  "mcpServers": {
-    "backroom": {
-      "url": "http://<your-host>:8810/mcp",
-      "headers": { "Authorization": "Bearer <your-token>" }
-    }
-  }
-}
-```
-
-## `bots.yaml`
-
-Each entry is one bot. To add a bot, copy a block and adjust it. Keys are never stored in this file, only the **name** of the environment variable (`key_env`) read from `.secrets/.env`.
-
-```yaml
-bots:
-  - name: claude            # Claude Code CLI (headless, no tools)
-    type: claude_cli
-  - name: claude-api        # Anthropic API, fallback for the CLI
-    type: anthropic_api
-    key_env: ANTHROPIC_API_KEY
-    model: claude-sonnet-4-5
-    fallback_for: claude
-  - name: lmstudio          # local OpenAI-compatible server
-    type: openai_compat
-    base_url: http://localhost:1234/v1
-    model: auto
-```
-
-Supported types: `chat_app` (`app: claude` or `app: chatgpt`), `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI, OpenAI or any OpenAI-compatible server).
 
 ## Configuration (environment)
 
@@ -138,24 +172,14 @@ Supported types: `chat_app` (`app: claude` or `app: chatgpt`), `claude_cli`, `an
 |---|---|---|
 | `BACKROOM_SECRETS_DIR` | `./.secrets` | Directory with `hub_token` and `.env` |
 | `BACKROOM_TOKEN_FILE` | `$BACKROOM_SECRETS_DIR/hub_token` | Token file |
-| `BACKROOM_TOKEN` | — | Token value (overrides the file) |
-| `BACKROOM_URL` | `http://localhost:8810/mcp` | URL used by `test_mcp.py` |
-
-The legacy `BOT_HUB_*` names are still accepted as fallbacks.
-
-## Security
-
-- `/api/*` and `/mcp` require `Authorization: Bearer <token>`.
-- **Do not expose the hub publicly (tunnel, Funnel, port forwarding) without the token.** Anyone who can reach it and has the token can use your bots and your subscriptions/API keys.
-- The status page `/` has no auth and shows bot names and status only. Keep it on a private network.
-- The Claude CLI runs with `--tools ""`, no MCP servers, no skills and an empty working directory. It can only reply with text and cannot run commands or edit files. User queries are passed on stdin, never through a shell.
-- **`claude-app` acts as you.** Anyone holding the token can ask your real Claude, which can see your memory and chats. If you expose `/mcp` publicly, treat the token like a password and keep Claude's permission mode on manual approval.
-- Secrets live in `.secrets/` (git-ignored): `hub_token` and an optional `.env`.
+| `BACKROOM_TOKEN` | – | Token value (overrides the file) |
+| `BACKROOM_URL` | `http://127.0.0.1:8810/mcp` | URL used by `scripts/smoke_test.py` |
+| `BACKROOM_SIGN_IDENTITY` | first Apple Development / Developer ID | Code-signing identity for the helper |
 
 ## Em português
 
-O Backroom é um hub local que deixa um assistente (como o Grok Bot) perguntar a vários bots de IA (Claude, LM Studio, Grok, OpenAI) ao mesmo tempo, como um "mecanismo de busca", e receber as respostas lado a lado. O bot `claude-app` conversa com o app do Claude instalado no Mac (com a sua conta e a sua memória), e o `bridge_stdio.py` deixa o próprio Claude.app usar o Backroom, sem loop. A página `/` mostra quais bots estão ativos. As rotas `/api` e `/mcp` exigem o token; não exponha o hub publicamente sem ele.
+O Backroom é um hub MCP que deixa um assistente (como o Grok Bot) perguntar a vários bots de IA ao mesmo tempo, como um "mecanismo de busca", e receber as respostas lado a lado. Os bots `claude-app` e `chatgpt-app` conversam com os apps instalados no seu Mac, já logados na sua conta e com a sua memória, em segundo plano e sem roubar o foco. Instalação: `git clone https://github.com/gacoutinho/backroom.git && cd backroom && ./install.sh`, depois ative *Backroom Helper* em Ajustes > Privacidade e Segurança > Acessibilidade. As rotas `/api` e `/mcp` exigem o token; não exponha o hub publicamente sem ele.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT

@@ -25,3 +25,9 @@ shots/
 # built Accessibility helper (rebuild with helper/build.sh)
 helper/app/
 helper/claude_ax
+
+# local install state
+.install.conf
+.ruff_cache/
+.pytest_cache/
+focus.log

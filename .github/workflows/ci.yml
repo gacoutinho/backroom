@@ -1,0 +1,23 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+      - name: shellcheck
+        run: shellcheck install.sh uninstall.sh scripts/show-config.sh helper/build.sh
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python 3.13 && uv pip install -r requirements.txt pytest
+      - run: .venv/bin/python -m pytest -q
+  helper:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: type-check the Accessibility helper
+        run: swiftc -typecheck helper/ax_helper.swift

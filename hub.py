@@ -1,5 +1,5 @@
 """Backroom: where your AI bots meet in secret. MCP hub that lets one agent query the others like a search engine."""
-import asyncio, contextlib, html, os, secrets, shutil, time
+import asyncio, contextlib, html, json, os, secrets, shutil, time
 from pathlib import Path
 
 import httpx, yaml
@@ -24,11 +24,29 @@ SYSTEM_NOTE = ("Você está sendo consultado por outro assistente como mecanismo
                "Responda apenas com texto, de forma direta. Não use ferramentas.")
 
 
+_CACHE: dict = {}
+
+
+def _cached(path: Path, parse):
+    """Re-read a config file only when it changed (mtime), not on every request."""
+    try:
+        mtime = path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return parse(None)
+    hit = _CACHE.get(path)
+    if not hit or hit[0] != mtime:
+        hit = _CACHE[path] = (mtime, parse(path.read_text()))
+    return hit[1]
+
+
 def load_env() -> dict:
+    return _cached(SECRETS / ".env", _parse_env)
+
+
+def _parse_env(text: str | None) -> dict:
     env = {}
-    p = SECRETS / ".env"
-    if p.exists():
-        for line in p.read_text().splitlines():
+    if text:
+        for line in text.splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -39,11 +57,11 @@ def load_env() -> dict:
 def load_token() -> str:
     if env_opt("TOKEN"):
         return env_opt("TOKEN").strip()
-    return Path(env_opt("TOKEN_FILE") or SECRETS / "hub_token").read_text().strip()
+    return _cached(Path(env_opt("TOKEN_FILE") or SECRETS / "hub_token"), lambda t: (t or "").strip())
 
 
 def load_bots() -> list[dict]:
-    return yaml.safe_load((ROOT / "bots.yaml").read_text())["bots"]
+    return _cached(ROOT / "bots.yaml", lambda t: yaml.safe_load(t)["bots"])
 
 
 STATE: dict[str, dict] = {}   # name -> {active, reason, latency_ms, checked_at, last_error, model}
@@ -75,12 +93,11 @@ async def run_claude(cfg, query: str, timeout: float) -> str:
     except asyncio.TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
-        raise RuntimeError(f"timeout após {timeout:.0f}s")
-    import json
+        raise RuntimeError(f"timeout após {timeout:.0f}s") from None
     try:
         data = json.loads(out.decode() or "{}")
     except Exception:
-        raise RuntimeError((err.decode() or out.decode())[:300] or f"saída inválida (rc={proc.returncode})")
+        raise RuntimeError((err.decode() or out.decode())[:300] or f"saída inválida (rc={proc.returncode})") from None
     if data.get("is_error") or proc.returncode != 0:
         raise RuntimeError(str(data.get("result") or err.decode())[:300])
     return data.get("result", "")
@@ -137,7 +154,7 @@ async def check_chat_app(cfg, env):
     return ok, reason, None
 
 
-CHECKS = {"chat_app": check_chat_app, "claude_app": check_chat_app, "claude_cli": check_claude, "openai_compat": check_openai_compat, "anthropic_api": check_anthropic}
+CHECKS = {"chat_app": check_chat_app, "claude_cli": check_claude, "openai_compat": check_openai_compat, "anthropic_api": check_anthropic}
 
 
 async def run_openai_compat(cfg, query, timeout, env, model):
@@ -173,10 +190,16 @@ async def refresh_one(cfg, env):
     return st
 
 
-async def refresh_all():
-    env, bots = load_env(), load_bots()
-    await asyncio.gather(*(refresh_one(b, env) for b in bots))
-    by = {b["name"]: b for b in bots}
+HEALTH_TTL = 10.0          # seconds a health check is reused by list_bots / ask_bots
+_refresh_lock = asyncio.Lock()
+
+
+async def refresh_all(max_age: float = 0.0):
+    """Health-check every bot (in parallel). With max_age, reuse results younger than that."""
+    async with _refresh_lock:
+        env, bots = load_env(), load_bots()
+        stale = [b for b in bots if time.time() - STATE.get(b["name"], {}).get("checked_at", 0) >= max_age]
+        await asyncio.gather(*(refresh_one(b, env) for b in stale))
     for b in bots:  # fallback: só ativo se o primário estiver inativo
         fb = b.get("fallback_for")
         if fb and STATE[b["name"]]["active"] and STATE.get(fb, {}).get("active"):
@@ -201,7 +224,7 @@ async def ask_one(name: str, query: str, timeout: float):
     try:
         if not cfg:
             raise RuntimeError("bot desconhecido")
-        if cfg["type"] in ("chat_app", "claude_app"):
+        if cfg["type"] == "chat_app":
             focus = {}
             res["answer"] = await ax_chat.ask(cfg.get("app", "claude"), query, timeout, focus)
             res["focus"] = {k: focus.get(k) for k in ("before", "after", "seen_during", "target_ever_frontmost", "primed", "restored") if k in focus}
@@ -232,7 +255,7 @@ def blocked_for(caller: str | None) -> set[str]:
 
 async def ask_bots(query: str, bots: list[str] | None = None, timeout_s: float | None = None,
                    caller: str | None = None):
-    await refresh_all()
+    await refresh_all(HEALTH_TTL)
     cfgs = {b["name"]: b for b in load_bots()}
     blocked = blocked_for(caller)
     active = [s["name"] for s in public_status() if s["active"] and s["name"] not in blocked]
@@ -276,7 +299,7 @@ mcp = FastMCP("backroom", stateless_http=True, json_response=True,
 @mcp.tool()
 async def list_bots() -> list[dict]:
     """Lista os bots configurados e se estão ativos (com o motivo quando inativos)."""
-    return await refresh_all()
+    return await refresh_all(HEALTH_TTL)
 
 
 @mcp.tool(name="ask_bots")

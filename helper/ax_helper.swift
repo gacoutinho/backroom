@@ -5,6 +5,7 @@
 //
 //   ax_helper [--app <bundle id>] [--out <file>] <mode> ...
 //
+//   check                          yes/no: is Accessibility granted? (silent)
 //   trusted                        yes/no (shows the macOS permission prompt if not granted)
 //   state                          one line: running, frontmost bundle id, windows, minimized, hidden
 //   front                          bundle id of the frontmost app
@@ -65,6 +66,9 @@ func fail(_ msg: String, _ code: Int32) -> Never {
 let mode = argv.first ?? "dump"
 let rest = Array(argv.dropFirst())
 
+if mode == "check" {
+    print(AXIsProcessTrusted() ? "yes" : "no"); finish(0)
+}
 if mode == "trusted" {
     let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
     print(AXIsProcessTrustedWithOptions(opts) ? "yes" : "no"); finish(0)

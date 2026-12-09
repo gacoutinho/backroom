@@ -17,17 +17,17 @@ another Space and the app has no "main window" yet) is the app activated once to
 previous app is restored right away. That is recorded as `primed` in the focus log.
 
 Safety: the helper only presses the labels listed here (New chat, Send) and reads the screen. It
-never presses approval buttons, connectors or anything else, and requests are serialized with one
-lock because there is one UI.
+never presses approval buttons, connectors or anything else, and requests to the same app are
+serialized with a lock (one UI per app); different apps run in parallel.
 """
-import asyncio, contextlib, json, os, re, subprocess, tempfile, time, uuid
+import asyncio, contextlib, json, re, subprocess, tempfile, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).parent
 APP = ROOT / "helper" / "app" / "Backroom Helper.app"
 BUILD = ROOT / "helper" / "build.sh"
 FOCUS_LOG = ROOT / "focus.log"
-UI_LOCK = asyncio.Lock()          # one UI at a time (shared by all app adapters)
+LOCKS: dict[str, asyncio.Lock] = {}   # one UI at a time PER APP (Claude and ChatGPT may run in parallel)
 
 PROFILES = {
     "claude": dict(
@@ -38,6 +38,7 @@ PROFILES = {
         new_chat=["Criar", "New chat", "Nova conversa", "Nova sessão"],
         send=["Enviar mensagem", "Send message", "Send Message"],
         stop=["Interromper resposta", "Stop response", "Stop Response", "Parar resposta"],
+        done=["Resposta ruim", "Bad response", "Tentar novamente", "Retry"],      # reply action bar: shown only when finished
         reply_prefixes=("O Claude respondeu:", "Claude responded:", "Claude said:"),
         user_prefixes=("Você disse:", "You said:"),
         noise={"agora", "now", "O Claude é uma IA e pode cometer erros.", "Claude is AI and can make mistakes."},
@@ -52,6 +53,7 @@ PROFILES = {
         new_chat=["New chat", "Novo chat", "Nova conversa"],
         send=["Send", "Enviar", "Send prompt", "Enviar prompt"],
         stop=["^Stop", "^Parar", "^Interromper"],
+        done=["Read aloud", "Ler em voz alta", "Feedback"],
         reply_prefixes=("ChatGPT said:", "O ChatGPT disse:", "ChatGPT disse:"),
         user_prefixes=("You said:", "Você disse:"),
         noise={"Latest response", "Response complete", "Última resposta"},
@@ -92,8 +94,23 @@ async def run_helper(*args, timeout=25) -> tuple[int, str, str]:
 
 
 async def front() -> str:
+    """Bundle id of the frontmost app (LaunchServices; ~10 ms, no helper process needed)."""
+    try:
+        asn = (await _run("lsappinfo", "front")).strip()
+        out = await _run("lsappinfo", "info", "-only", "bundleid", asn)
+        m = re.search(r'"CFBundleIdentifier"="([^"]+)"', out)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
     rc, out, _ = await run_helper("front")
-    return out.strip()
+    return out.strip() or "?"
+
+
+async def _run(*cmd) -> str:
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await asyncio.wait_for(proc.communicate(), 5)
+    return out.decode(errors="replace")
 
 
 async def state(p) -> dict:
@@ -152,6 +169,41 @@ def last_reply(p, rows):
     return users, (text.strip() or None)
 
 
+
+PRESSABLE = {"AXButton", "AXPopUpButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton"}
+
+
+def matches(label: str, specs) -> bool:
+    """Same matching as the helper's `press`: exact, "~prefix" or "^substring"."""
+    for sp in specs:
+        if sp.startswith("~"):
+            if label.startswith(sp[1:]):
+                return True
+        elif sp.startswith("^"):
+            if sp[1:] in label:
+                return True
+        elif label == sp:
+            return True
+    return False
+
+
+class Snap:
+    """One parsed accessibility dump: everything the adapter needs from a single helper call."""
+    def __init__(self, p, out: str):
+        rows = parse(out)
+        self.users, self.text = last_reply(p, rows)
+        box = [v for d, r, l, v in rows if r == "AXTextArea"]
+        self.has_box = bool(box)
+        self.box = box[0] if box else None
+        self.streaming = any(r in PRESSABLE and matches(l, p["stop"]) for d, r, l, v in rows)
+        self.done = any(r in PRESSABLE and matches(l, p["done"]) for d, r, l, v in rows)
+
+
+async def snap(p) -> Snap:
+    rc, out, _ = await ax(p, "dump", *(["--root", p["root"]] if p["root"] else []))
+    return Snap(p, out)
+
+
 # ------------------------------------------------------------------ focus bookkeeping
 def log_focus(entry: dict):
     with contextlib.suppress(Exception):
@@ -165,18 +217,17 @@ async def restore_front(prev: str):
         await asyncio.sleep(0.4)
 
 
-async def ensure_window(p, focus: dict, deadline: float):
+async def ensure_window(p, focus: dict):
     """Make sure the app is running, un-minimized, un-hidden and its window reachable. Never activates it
     unless the window is invisible to Accessibility (then: prime once and give the focus back)."""
     st = await state(p)
-    before_launch = focus["before"]
     if not st.get("running"):
         focus["launched"] = True
         subprocess.run(["open", "-g", "-a", p["path"], "--args", *p.get("launch_args", [])], timeout=15)
         await asyncio.sleep(1.0)
-        await restore_front(before_launch)   # launching can raise the window once: give the focus back
-        for _ in range(40):
-            await asyncio.sleep(0.5)
+        await restore_front(focus["before"])   # launching can raise the window once: give the focus back
+        for _ in range(60):
+            await asyncio.sleep(0.4)
             st = await state(p)
             if st.get("running"):
                 break
@@ -184,19 +235,21 @@ async def ensure_window(p, focus: dict, deadline: float):
             raise RuntimeError("não consegui abrir o app")
     if st.get("hidden"):
         await ax(p, "unhide")
+        st = await state(p)
     if st.get("minimized"):
         await ax(p, "unminimize")
-    for _ in range(6):
         st = await state(p)
+    for _ in range(6):
         if st.get("windows", 0) >= 1:
             return
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(0.4)
+        st = await state(p)
     # window not visible to Accessibility: prime once (brief activation), then restore the previous app
     prev = focus["before"]
     focus["primed"] = True
     subprocess.run(["open", "-b", p["bundle"]], timeout=15)
-    for _ in range(20):
-        await asyncio.sleep(0.4)
+    for _ in range(25):
+        await asyncio.sleep(0.3)
         st = await state(p)
         if st.get("windows", 0) >= 1:
             break
@@ -221,96 +274,93 @@ async def health(name: str) -> tuple[bool, str]:
     return True, ""
 
 
+async def _press_send(p, base_users: int) -> None:
+    """Press Send until the message has really left (apps update their state a moment after the text is set,
+    so a press can be ignored). Only the Send button is ever pressed."""
+    for attempt in range(5):
+        rc, _, _ = await ax(p, "press", *p["send"])
+        for i in range(8):
+            if rc == 0 or i > 0:
+                await asyncio.sleep(0.12 if i == 0 else 0.2)
+            sn = await snap(p)
+            if sn.users > base_users or (sn.box is not None and not sn.box.strip()):
+                return
+            if rc != 0:
+                break          # button not there yet: press again
+        await asyncio.sleep(0.15)
+    raise RuntimeError("a mensagem não foi enviada")
+
+
 async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | None = None) -> str:
     p = PROFILES[name]
-    async with UI_LOCK:
-        deadline = time.monotonic() + timeout
+    async with LOCKS.setdefault(name, asyncio.Lock()):
+        t0 = time.monotonic()
+        deadline = t0 + timeout
         before = await front()
         seen = {before}
         focus = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "app": name, "before": before}
 
-        async def sample():
-            f = await front()
-            seen.add(f)
-            return f
+        async def sampler():                       # who is frontmost while we work? (cheap, off the critical path)
+            while True:
+                with contextlib.suppress(Exception):
+                    seen.add(await front())
+                await asyncio.sleep(0.25)
+        sampling = asyncio.create_task(sampler())
 
         try:
-            await ensure_window(p, focus, deadline)
+            await ensure_window(p, focus)
 
-            # 1) new chat; wait for an empty conversation and a composer
-            base_users = None
-            for attempt in range(8):
-                if time.monotonic() > deadline:
-                    raise RuntimeError("timeout abrindo uma conversa nova")
-                rc, _, _ = await ax(p, "press", *p["new_chat"])
-                if rc not in (0, 1):
-                    raise RuntimeError(f"não consegui abrir nova conversa (rc={rc})")
-                await asyncio.sleep(1.0 if attempt == 0 else 1.5)
-                rc, out, _ = await ax(p, "dump", *(["--root", p["root"]] if p["root"] else []))
-                rows = parse(out)
-                users, _ = last_reply(p, rows)
-                has_box = any(r == "AXTextArea" for d, r, l, v in rows)
-                if has_box and users == 0:
-                    base_users = 0
-                    break
-            if base_users is None:
-                raise RuntimeError("a conversa nova não abriu")
+            # 1) an empty conversation with a composer (press New chat only if the current one is not empty)
+            sn = await snap(p)
+            if not (sn.has_box and sn.users == 0):
+                for attempt in range(10):
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("timeout abrindo uma conversa nova")
+                    rc, _, _ = await ax(p, "press", *p["new_chat"])
+                    if rc not in (0, 1):
+                        raise RuntimeError(f"não consegui abrir nova conversa (rc={rc})")
+                    for _ in range(8):
+                        await asyncio.sleep(0.15)
+                        sn = await snap(p)
+                        if sn.has_box and sn.users == 0:
+                            break
+                    if sn.has_box and sn.users == 0:
+                        break
+                else:
+                    raise RuntimeError("a conversa nova não abriu")
+            base_users = 0
 
             # 2) the query, exactly, in the composer
             for _ in range(4):
                 await ax(p, "setinput", query)
-                await asyncio.sleep(0.4)
                 rc, cur, _ = await ax(p, "getinput")
-                if cur.rstrip("\n") == query.rstrip("\n") or cur.strip() == query.strip():
+                if cur.strip() == query.strip():
                     break
+                await asyncio.sleep(0.2)
             else:
                 raise RuntimeError("não consegui preencher o campo de mensagem")
 
-            # 3) send (only this button is ever pressed). Apps update their internal state a moment after the
-            #    text is set, so a press can be ignored: confirm the message really left and press again if not.
-            await asyncio.sleep(0.8)
-            sent = False
-            for attempt in range(4):
-                for _ in range(10):
-                    rc, _, _ = await ax(p, "press", *p["send"])
-                    if rc == 0:
-                        break
-                    await asyncio.sleep(0.5)
-                else:
-                    raise RuntimeError("não consegui apertar Enviar")
-                for _ in range(6):
-                    await asyncio.sleep(0.7)
-                    rc, out, _ = await ax(p, "dump", *(["--root", p["root"]] if p["root"] else []))
-                    rows = parse(out)
-                    users, _ = last_reply(p, rows)
-                    box = [v for d, r, l, v in rows if r == "AXTextArea"]
-                    if users > base_users or (box and not box[0].strip()):
-                        sent = True
-                        break
-                if sent:
-                    break
-            if not sent:
-                raise RuntimeError("a mensagem não foi enviada")
-            await sample()
+            # 3) send, confirmed
+            await _press_send(p, base_users)
 
-            # 4) wait for the reply to finish streaming and stabilise
+            # 4) poll until the reply stopped streaming and is stable
             last, stable, text = None, 0, None
-            await asyncio.sleep(1.5)
             while time.monotonic() < deadline:
-                await sample()
-                rc_stop, _, _ = await ax(p, "has", *p["stop"])
-                rc, out, _ = await ax(p, "dump", *(["--root", p["root"]] if p["root"] else []))
-                users, text = last_reply(p, parse(out))
-                if users > base_users and text and rc_stop != 0:
+                sn = await snap(p)
+                text = sn.text
+                if sn.users > base_users and text and not sn.streaming:
                     stable = stable + 1 if text == last else 0
-                    if stable >= 2:
+                    if stable >= (1 if sn.done else 2):    # the action bar is a second "finished" signal
                         return text
+                else:
+                    stable = 0
                 last = text
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(0.15)
             if text:
                 return text + "\n\n[aviso: resposta pode estar incompleta — timeout]"
             raise RuntimeError(f"timeout esperando a resposta ({p['path'].split('/')[-1]}; pode haver um pedido de aprovação na tela)")
         finally:
+            sampling.cancel()
             after = await front()
             seen.add(after)
             focus["after"] = after
@@ -320,7 +370,7 @@ async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | 
                 focus["restored"] = True
                 await restore_front(before)
                 focus["after_restore"] = await front()
-            focus["ms"] = int((time.monotonic() - (deadline - timeout)) * 1000)
+            focus["ms"] = int((time.monotonic() - t0) * 1000)
             log_focus(focus)
             if last_focus is not None:
                 last_focus.update(focus)
