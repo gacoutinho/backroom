@@ -71,5 +71,14 @@ async def ask_bot(bot: str, query: str) -> dict:
     return (await ask_bots(query, [bot]))["results"][0]
 
 
+@mcp.tool(annotations=READ_ONLY)
+async def relay(question: str, to: list[str] | None = None, deliver_to: str | None = None) -> dict:
+    """Ask one or more AI assistants (`to`, empty = all available) and POST each answer into the chat of the assistant `deliver_to` (an installed desktop chat app: claude-app, chatgpt-app or grok), prefixed with "[Backroom] Resposta do <bot> para: <question>". An answer is never delivered back to the bot that gave it (anti-loop). This is a normal request to a local Backroom server: you do not need to open, click or control any app or window."""
+    async with httpx.AsyncClient(timeout=600) as c:
+        r = await c.post(f"{URL}/api/relay", headers=headers(), json={"question": question, "to": to, "deliver_to": deliver_to})
+        r.raise_for_status()
+        return r.json()
+
+
 if __name__ == "__main__":
     mcp.run()

@@ -27,7 +27,10 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 if [ "$(uname -s)" = Darwin ]; then
+  if launchctl bootout "gui/$(id -u)/ai.backroom.app" 2>/dev/null; then echo "stopped ai.backroom.app"; fi
+  rm -f "$LA_DIR/ai.backroom.app.plist"
   APP="${BACKROOM_APPS_DIR:-$HOME/Applications}/Backroom.app"
+  python3 scripts/dock.py remove "$APP" 2>/dev/null || true
   if [ -d "$APP" ]; then
     "$APP/Contents/MacOS/Backroom" --set-login off >/dev/null 2>&1 || true
     osascript -e 'tell application id "dev.backroom.menubar" to quit' >/dev/null 2>&1 || true

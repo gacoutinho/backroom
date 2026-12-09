@@ -118,13 +118,13 @@ MSG
   fi
 fi
 
-# ---------------------------------------------------------------- 3b. menu-bar app (macOS)
+# ---------------------------------------------------------------- 3b. Dock app (macOS)
 if [ "$OS" = Darwin ] && [ "$MENUBAR" = 1 ]; then
-  say "Menu-bar app (Backroom.app: ask your bots from the menu bar)"
+  say "Dock app (Backroom.app: normal app in the Dock, large window)"
   if ! command -v swiftc >/dev/null 2>&1; then
-    warn "swiftc not found: skipping the menu-bar app (run 'xcode-select --install' and re-run, or pass --no-menubar)."
+    warn "swiftc not found: skipping the Dock app (run 'xcode-select --install' and re-run, or pass --no-menubar)."
   elif [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 13 ]; then
-    warn "the menu-bar app needs macOS 13+; skipping."
+    warn "the Dock app needs macOS 13+; skipping."
   else
     APPS_DIR="${BACKROOM_APPS_DIR:-$HOME/Applications}"
     run ./menubar/build.sh
@@ -133,11 +133,19 @@ if [ "$OS" = Darwin ] && [ "$MENUBAR" = 1 ]; then
       osascript -e 'tell application id "dev.backroom.menubar" to quit' >/dev/null 2>&1 || true
       rm -rf "$APPS_DIR/Backroom.app"
       ditto menubar/app/Backroom.app "$APPS_DIR/Backroom.app"
-      [ "${BACKROOM_NO_LOGIN:-0}" = 1 ] || "$APPS_DIR/Backroom.app/Contents/MacOS/Backroom" --set-login on || true
-      [ "${BACKROOM_NO_LAUNCH:-0}" = 1 ] || open -g "$APPS_DIR/Backroom.app"
-      echo "   installed $APPS_DIR/Backroom.app (starts at login; look for the bubble icon in the menu bar)"
+      # launchd keeps it running: starts it at login and relaunches it if it crashes (a normal Quit stays quit)
+      "$APPS_DIR/Backroom.app/Contents/MacOS/Backroom" --set-login off >/dev/null 2>&1 || true   # old login item, replaced by launchd
+      APP_PLIST="$LA_DIR/ai.backroom.app.plist"
+      sed -e "s#@APP_LABEL@#ai.backroom.app#g" -e "s#@APP_BIN@#$APPS_DIR/Backroom.app/Contents/MacOS/Backroom#g" \
+          deploy/backroom-app.plist.template > "$APP_PLIST"
+      plutil -lint "$APP_PLIST" >/dev/null
+      launchctl bootout "gui/$(id -u)/ai.backroom.app" 2>/dev/null || true
+      for _ in $(seq 1 20); do launchctl print "gui/$(id -u)/ai.backroom.app" >/dev/null 2>&1 || break; sleep 0.25; done
+      [ "${BACKROOM_NO_LAUNCH:-0}" = 1 ] || launchctl bootstrap "gui/$(id -u)" "$APP_PLIST" 2>/dev/null || true
+      [ "${BACKROOM_NO_DOCK:-0}" = 1 ] || python3 scripts/dock.py add "$APPS_DIR/Backroom.app" || true
+      echo "   installed $APPS_DIR/Backroom.app (Dock icon, launchd ai.backroom.app: starts at login, restarts on crash)"
     else
-      echo "   [dry-run] would install it to ~/Applications/Backroom.app and enable launch at login"
+      echo "   [dry-run] would install it to ~/Applications/Backroom.app, pin it to the Dock and add the launchd agent ai.backroom.app"
     fi
   fi
 fi

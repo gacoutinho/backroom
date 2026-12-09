@@ -41,7 +41,7 @@ Options:
 | `--label ai.backroom.hub` | launchd label of the service |
 | `--no-service` | do not install the launchd agent (run `.venv/bin/uvicorn hub:app` yourself) |
 | `--no-helper` | skip the Accessibility helper (CLI/API bots only) |
-| `--no-menubar` | do not build/install the menu-bar app (`~/Applications/Backroom.app`) |
+| `--no-menubar` | do not build/install the Dock app (`~/Applications/Backroom.app`) |
 | `--no-clients` | do not touch any client config |
 | `--only a,b` / `--skip c` | limit the clients: `claude-desktop`, `chatgpt`, `claude-code`, `cursor`, `windsurf`, `gemini` |
 | `--dry-run` | print what would happen, change nothing |
@@ -88,9 +88,13 @@ args:    /path/to/backroom/bridge_stdio.py --caller <client-name>
 - **Cursor**: *Settings > MCP > Add new MCP server*, or put the same `mcpServers` entry as Claude Desktop (with `--caller cursor`) in `~/.cursor/mcp.json`.
 - **Any other MCP client**: use the stdio command above, or the HTTP form `{"url": "http://127.0.0.1:8810/mcp", "headers": {"Authorization": "Bearer <token>"}}` (get the token with `cat .secrets/hub_token`).
 
-## Menu-bar app
+## Dock app
 
-The installer builds `Backroom.app` (needs macOS 13+ and the Xcode command line tools), copies it to `~/Applications`, enables *launch at login* and opens it. It calls the local hub with the token from `.secrets/hub_token`, so keep the repo outside Desktop/Documents/Downloads (macOS would ask for folder access there). Use: click the bubble icon, type, pick a bot or *All active bots*, **Ask** (⌘↩); **Forward to…** on an answer sends it to another bot. Command line: `Backroom --set-login on|off`, `Backroom --selftest "question" [bot]`. Uninstall removes it and its login item.
+The installer builds `Backroom.app` (needs macOS 13+ and the Xcode command line tools), copies it to `~/Applications`, pins it to the Dock (`scripts/dock.py`, Dock plist backed up as `com.apple.dock.plist.bak-<time>`), and installs the launchd agent `ai.backroom.app` (starts at login, relaunches on crash; a normal Quit stays quit). It calls the local hub with the token from `.secrets/hub_token`, so keep the repo outside Desktop/Documents/Downloads (macOS would ask for folder access there).
+
+Use: open it from the Dock. Type the question, choose **Perguntar para** (one, several or all installed bots) and optionally **Enviar resposta para** (the bot whose chat receives the answers, prefixed `[Backroom] Resposta do <bot> para: <question>`), then **Ask** (⌘↩). One card per bot appears immediately and fills in as answers arrive. Command line: `Backroom --set-login on|off`, `Backroom --selftest "question" [bot,bot]`. Uninstall removes the app, its Dock tile and the launchd agent.
+
+Bot-to-bot routing from MCP clients: `relay(question, to=["claude-app"], deliver_to="grok")`.
 
 ## Accessibility (once)
 

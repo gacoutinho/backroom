@@ -315,7 +315,8 @@ class SandSnap:
         # a draft in progress: text, an attachment list or a reply-to in the composer
         self.draft = bool((self.box or "").strip()) or any(
             (r == "AXList" and l == "Attachments") or (r == "AXButton" and l == "Cancel reply") for d, r, l, v in rows)
-        self.working = any(r == "AXStaticText" and v.endswith(" is working") and d <= 12 for d, r, l, v in rows)
+        # "<bot> is working" status text. It also appears for OTHER bots in the sidebar, so only the open chat counts.
+        self.working = any(r == "AXStaticText" and v.strip() == f"{self.heading} is working" for d, r, l, v in rows)
         # messages: groups labelled "<author> <h:mm:ss AM>"
         self.blocks, i = [], 0
         while i < len(rows):
@@ -387,8 +388,8 @@ async def _ask_sand(p, query: str, deadline: float, target: str | None) -> str:
         pick = next((c for c in chats if c[0] == want or c[0].startswith(want)), None)
     if not pick:
         raise RuntimeError(f"bot de destino '{want}' não encontrado na lista do Grok Bot")
-    if "Working" in pick[1]:
-        raise RuntimeError(f"o bot '{pick[0]}' está trabalhando agora; não envio a pergunta para não atropelar (anti-loop)")
+    # NOTE: the sidebar "Working" tag is NOT used: it stays on after the bot has finished (seen stale at 19:27 while the
+    # chat itself showed no "is working" text). The in-chat indicator below (sn.working) is the reliable signal.
     prev_heading = sn.heading
     switched = False
     if sn.heading != pick[0]:
@@ -448,6 +449,101 @@ async def _ask_sand(p, query: str, deadline: float, target: str | None) -> str:
         if switched and prev_heading:
             with contextlib.suppress(Exception):
                 await ax(p, "press", "~" + prev_heading)       # give the user back the chat they were looking at
+
+
+
+def _same_text(a: str, b: str) -> bool:
+    """Compare composer contents ignoring whitespace differences (apps re-flow line breaks)."""
+    return " ".join((a or "").split()) == " ".join((b or "").split())
+
+
+async def _deliver_sand(p, text: str, target: str | None) -> None:
+    """Post `text` into the target chat of the Grok Bot app and confirm it shows up as a user message. Does not wait
+    for a reply."""
+    sn = await _sand_snap(p)
+    if not sn.has_box:
+        raise RuntimeError("não achei o campo de mensagem do Grok Bot (abra um bot na tela do mini)")
+    chats = _sand_chats(sn.rows)
+    want = (target or "main").strip()
+    if want.lower() == "main":
+        pick = next((c for c in chats if "Main Bot" in c[1]), None)
+    else:
+        pick = next((c for c in chats if c[0] == want or c[0].startswith(want)), None)
+    if not pick:
+        raise RuntimeError(f"bot de destino '{want}' não encontrado na lista do Grok Bot")
+    prev_heading = sn.heading
+    switched = False
+    if sn.heading != pick[0]:
+        await ax(p, "press", "~" + pick[0])
+        for _ in range(20):
+            await asyncio.sleep(0.15)
+            sn = await _sand_snap(p)
+            if sn.heading == pick[0] and sn.has_box:
+                break
+        else:
+            raise RuntimeError("não consegui abrir o bot de destino")
+        switched = True
+    try:
+        if sn.draft:
+            raise RuntimeError("há um rascunho em andamento no campo de mensagem do Grok Bot; não vou sobrescrever")
+        base = (sn.n_you, sn.last_you[1] if sn.last_you else None)
+        for _ in range(4):
+            await ax(p, "setinput", text)
+            rc, cur, _ = await ax(p, "getinput")
+            if cur.strip() == text.strip():
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise RuntimeError("não consegui preencher o campo de mensagem")
+        for _ in range(5):
+            await ax(p, "press", *p["send"])
+            for _ in range(8):
+                await asyncio.sleep(0.25)
+                sn = await _sand_snap(p)
+                if sn.last_you and (sn.n_you, sn.last_you[1]) != base and sn.last_you[2].strip().startswith(text.strip()[:60]):
+                    return
+        await ax(p, "setinput", "")
+        raise RuntimeError("a mensagem não foi enviada")
+    finally:
+        if switched and prev_heading:
+            with contextlib.suppress(Exception):
+                await ax(p, "press", "~" + prev_heading)
+
+
+async def deliver(name: str, text: str, target: str | None = None) -> None:
+    """Post `text` into the CURRENT conversation of a desktop chat app (no new chat) and confirm it was sent.
+    Unlike ask(), it does not wait for the app to answer."""
+    p = PROFILES[name]
+    lock = LOCKS.setdefault(name, asyncio.Lock())
+    if p.get("lock_wait"):
+        try:
+            await asyncio.wait_for(lock.acquire(), p["lock_wait"])
+        except asyncio.TimeoutError:
+            raise RuntimeError("Grok Bot ocupado com outra consulta do Backroom (anti-loop)") from None
+    else:
+        await lock.acquire()
+    try:
+        focus = {"before": await front()}
+        await ensure_window(p, focus)
+        if p.get("kind") == "sand":
+            return await _deliver_sand(p, text, target)
+        sn = await snap(p)
+        if not sn.has_box:
+            raise RuntimeError("não achei o campo de mensagem")
+        if sn.box and sn.box.strip():
+            raise RuntimeError("há um rascunho no campo de mensagem; não vou sobrescrever")
+        base_users = sn.users
+        for _ in range(4):
+            await ax(p, "setinput", text)
+            rc, cur, _ = await ax(p, "getinput")
+            if _same_text(cur, text):
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise RuntimeError("não consegui preencher o campo de mensagem")
+        await _press_send(p, base_users)
+    finally:
+        lock.release()
 
 
 async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | None = None, target: str | None = None) -> str:

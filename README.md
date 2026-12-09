@@ -85,9 +85,16 @@ tailscale funnel --bg --set-path /mcp 8810      # publishes ONLY /mcp
 
 The URL becomes `https://<machine>.<tailnet>.ts.net/mcp`. Keep the token secret: whoever has it can use your accounts.
 
-### Menu-bar app (Mac)
+### Dock app (Mac)
 
-`install.sh` also builds **Backroom.app** (SwiftUI, ~300 lines, macOS 13+) into `~/Applications` and starts it at login. Click the bubble icon in the menu bar, type a question, pick one bot or *All active bots*, press **Ask** (⌘↩). Every answer card has **Copy** and **Forward to…**, which sends that answer to another bot and shows its take under it. The app only talks to the local hub (`127.0.0.1` + the token in `.secrets/`), so the Accessibility helper does all the app driving and the app itself needs no permission. Skip it with `--no-menubar`; rebuild with `menubar/build.sh`; toggle *Launch at login* in its panel.
+`install.sh` builds **Backroom.app** (SwiftUI, macOS 13+), a normal app that lives in the **Dock** (`~/Applications/Backroom.app`, pinned to the Dock; the Dock plist is backed up first). It opens a large, resizable window (minimum 720x640) with bigger text (⌘+ / ⌘-) and a scrollable list of answers with selectable text. Its logo is an 8-bit pixel-art face with black hair and beard and a square jaw, drawn in code, centered at the bottom of the window and used as the Dock icon.
+
+- **Perguntar para**: one bot, several bots, or all installed bots. Each target gets its own card right away (loading, with elapsed time); the card fills in when that bot answers, and errors and timeouts stay visible in the card.
+- **Enviar resposta para**: optionally a destination bot. Each answer is then posted into that bot's chat through the same Accessibility adapter, prefixed with `[Backroom] Resposta do <bot> para: <question>`. An answer is never delivered back to the bot that gave it (anti-loop), and a question that already carries `[Backroom]` is not relayed again.
+- Every answer card still has **Copy** and **Forward to…**.
+- Always active: a launchd agent (`ai.backroom.app`) starts it at login and relaunches it if it crashes; closing the window keeps it running, and a Dock click brings the window back. A normal Quit stays quit.
+
+The same routing is available to MCP clients as the tool `relay(question, to=[...], deliver_to=...)` (HTTP: `POST /api/relay`). The app only talks to the local hub (`127.0.0.1` + the token in `.secrets/`), so the Accessibility helper does all the app driving. Skip the app with `--no-menubar`; leave it out of the Dock with `BACKROOM_NO_DOCK=1`.
 
 ## Supported bots
 
@@ -168,7 +175,7 @@ ax_chat.py         Claude / ChatGPT / Grok Bot desktop adapter (background Acces
 bridge_stdio.py    stdio MCP bridge used by every client (--caller NAME)
 bots.yaml          bot definitions
 helper/            Swift Accessibility helper + build/sign script
-menubar/           Backroom.app, the SwiftUI menu-bar app (ask / pick bot / forward) + build script
+menubar/           Backroom.app, the SwiftUI Dock app (ask / route answers / pixel-art logo) + build script
 deploy/            launchd plist template
 scripts/           clients.py (hook/unhook every client), smoke_test.py, bench.py, show-config.sh
 docs/              INSTALL.md (step-by-step manual)

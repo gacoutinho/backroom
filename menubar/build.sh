@@ -13,6 +13,9 @@ if [ -z "$ID" ]; then
 fi
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
 swiftc -O -parse-as-library -target "$(uname -m)-apple-macos13.0" -o "$APP/Contents/MacOS/Backroom" BackroomBar.swift
+# app icon (generated once, committed as menubar/AppIcon.icns)
+[ -f AppIcon.icns ] || ./make_icon.sh
+mkdir -p "$APP/Contents/Resources" && cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -23,7 +26,7 @@ cat > "$APP/Contents/Info.plist" <<PL
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>BackroomRoot</key><string>$ROOT</string>
   <key>BackroomPort</key><string>$PORT</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

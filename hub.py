@@ -291,6 +291,46 @@ async def _inactive(n):
             "error": "inativo: " + s["reason"] if s else "bot desconhecido"}
 
 
+MARKER = "[Backroom]"
+
+
+def _label(name: str) -> str:
+    return next((b.get("label", name) for b in load_bots() if b["name"] == name), name)
+
+
+async def relay(question: str, to: list[str] | None, deliver_to: str | None, caller: str | None = None) -> dict:
+    """Ask `to` bot(s) and post each answer into the chat of `deliver_to` (a desktop chat app), prefixed with
+    "[Backroom] Resposta do <bot> para: <question>". Anti-loop: an answer is never delivered back to the bot that
+    gave it, and a question that already carries the [Backroom] marker is not relayed again."""
+    question = (question or "").strip()
+    if MARKER in question:
+        return {"question": question, "results": [], "error": "pergunta já marcada com [Backroom]; não repasso de novo (anti-loop)"}
+    res = await ask_bots(question, to or None, caller=caller)
+    deliveries = []
+    if deliver_to:
+        cfg = next((b for b in load_bots() if b["name"] == deliver_to), None)
+        for r in res["results"]:
+            d = {"from": r["bot"], "to": deliver_to, "delivered": False}
+            if r["bot"] == deliver_to:
+                d["error"] = "não entrego a resposta de um bot para ele mesmo (anti-loop)"
+            elif not r.get("answer"):
+                d["error"] = "sem resposta para entregar"
+            elif not cfg or cfg.get("type") != "chat_app":
+                d["error"] = f"'{deliver_to}' não é um app de chat instalado; não há conversa onde entregar"
+            elif deliver_to in blocked_for(caller):
+                d["error"] = f"bloqueado para o chamador '{caller}' (evita loop)"
+            else:
+                text = f"{MARKER} Resposta do {_label(r['bot'])} para: {question}\n\n{r['answer']}"
+                try:
+                    await ax_chat.deliver(cfg.get("app", "claude"), text, target=cfg.get("target"))
+                    d["delivered"] = True
+                except Exception as e:
+                    d["error"] = str(e)
+            deliveries.append(d)
+    res["deliveries"] = deliveries
+    return res
+
+
 # ---------------- MCP ----------------
 mcp = FastMCP("backroom", stateless_http=True, json_response=True,
               transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
@@ -316,6 +356,14 @@ async def ask_bot(bot: str, query: str, ctx: Context = None) -> dict:
     """Envia a pergunta a um único bot (por nome, ver list_bots). Ex.: bot="claude-app" fala com o app do Claude instalado."""
     r = await ask_bots(query, [bot], caller=caller_from_ctx(ctx))
     return r["results"][0]
+
+
+@mcp.tool(name="relay")
+async def relay_mcp(question: str, to: list[str] | None = None, deliver_to: str | None = None, ctx: Context = None) -> dict:
+    """Pergunta a um ou mais bots (`to`, vazio = todos os ativos) e ENTREGA cada resposta na conversa do bot `deliver_to`
+    (um app de chat instalado: claude-app, chatgpt-app ou grok), com o prefixo "[Backroom] Resposta do <bot> para: ...".
+    Anti-loop: nunca entrega a resposta de um bot para ele mesmo."""
+    return await relay(question, to, deliver_to, caller=caller_from_ctx(ctx))
 
 
 # ---------------- App ----------------
@@ -381,6 +429,17 @@ async def api_ask(body: dict, request: Request):
     if not query:
         return JSONResponse({"error": "query vazio"}, status_code=400)
     return await ask_bots(query, body.get("bots"), body.get("timeout_s"), caller=request.headers.get(CALLER_HEADER))
+
+
+@app.post("/api/relay")
+async def api_relay(body: dict, request: Request):
+    q = (body.get("question") or body.get("query") or "").strip()
+    if not q:
+        return JSONResponse({"error": "pergunta vazia"}, status_code=400)
+    to = body.get("to")
+    if isinstance(to, str):
+        to = [to]
+    return await relay(q, to, body.get("deliver_to"), caller=request.headers.get(CALLER_HEADER))
 
 
 app.mount("/", mcp.streamable_http_app())   # serve /mcp
