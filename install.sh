@@ -3,13 +3,14 @@
 # Safe to re-run. Nothing outside this folder and ~/Library/LaunchAgents is touched.
 #
 #   ./install.sh [--port 8810] [--host 127.0.0.1] [--label ai.backroom.hub]
-#                [--no-service] [--no-helper] [--claude-desktop] [--dry-run]
+#                [--no-service] [--no-helper] [--no-clients] [--only a,b] [--skip c] [--dry-run]
+#   Clients it hooks up by default: claude-desktop, chatgpt, claude-code, cursor, windsurf, gemini (those installed).
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
 
 PORT=8810; HOST=127.0.0.1; LABEL=ai.backroom.hub
-SERVICE=1; HELPER=1; CLAUDE_DESKTOP=0; DRY=0
+SERVICE=1; HELPER=1; CLIENTS=1; ONLY=""; SKIP=""; DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT="$2"; shift 2 ;;
@@ -17,9 +18,11 @@ while [ $# -gt 0 ]; do
     --label) LABEL="$2"; shift 2 ;;
     --no-service) SERVICE=0; shift ;;
     --no-helper) HELPER=0; shift ;;
-    --claude-desktop) CLAUDE_DESKTOP=1; shift ;;
+    --no-clients) CLIENTS=0; shift ;;
+    --only) ONLY="$2"; shift 2 ;;
+    --skip) SKIP="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 64 ;;
   esac
 done
@@ -149,23 +152,18 @@ else
   echo "   .venv/bin/uvicorn hub:app --host $HOST --port $PORT"
 fi
 
-# ---------------------------------------------------------------- 5. optional: Claude Desktop (two-way)
-if [ "$CLAUDE_DESKTOP" = 1 ]; then
-  say "Claude Desktop config (so Claude can use Backroom too)"
-  if [ "$DRY" = 1 ]; then echo "   [dry-run] would merge a 'backroom' entry (with a backup)"; else
-    ROOT="$ROOT" python3 - <<'PY'
-import json, os, shutil, time
-from pathlib import Path
-cfg = Path(os.environ.get("BACKROOM_CLAUDE_CONFIG") or Path.home() / "Library/Application Support/Claude/claude_desktop_config.json")
-root = Path(os.environ["ROOT"])
-data = json.loads(cfg.read_text()) if cfg.exists() else {}
-if cfg.exists():
-    shutil.copy2(cfg, cfg.with_name(cfg.name + time.strftime(".bak-%Y%m%d-%H%M%S")))
-data.setdefault("mcpServers", {})["backroom"] = {"command": str(root / ".venv/bin/python"), "args": [str(root / "bridge_stdio.py")]}
-cfg.parent.mkdir(parents=True, exist_ok=True)
-cfg.write_text(json.dumps(data, indent=2) + "\n")
-print(f"   wrote {cfg} (restart Claude Desktop)")
-PY
+# ---------------------------------------------------------------- 5. hook Backroom into every MCP client found
+if [ "$CLIENTS" = 1 ]; then
+  say "MCP clients (each config is backed up first; see .install-state.json)"
+  CL_ARGS=(--url "http://127.0.0.1:$PORT")
+  [ -n "$ONLY" ] && CL_ARGS+=(--only "$ONLY")
+  [ -n "$SKIP" ] && CL_ARGS+=(--skip "$SKIP")
+  [ "$DRY" = 1 ] && CL_ARGS+=(--dry-run)
+  if [ ! -x .venv/bin/python ]; then
+    echo "   (dry run: the virtualenv does not exist yet, showing detection with system python)"
+    HOME="${BACKROOM_CLIENTS_HOME:-$HOME}" python3 scripts/clients.py install "${CL_ARGS[@]}" || true
+  else
+    HOME="${BACKROOM_CLIENTS_HOME:-$HOME}" .venv/bin/python scripts/clients.py install "${CL_ARGS[@]}" || warn "some clients failed (see above); the others are done"
   fi
 fi
 

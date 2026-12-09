@@ -31,3 +31,4 @@ helper/claude_ax
 .ruff_cache/
 .pytest_cache/
 focus.log
+.install-state.json

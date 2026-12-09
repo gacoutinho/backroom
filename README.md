@@ -66,13 +66,15 @@ Then:
 2. Open the **Claude** and/or **ChatGPT** desktop app and sign in. Backroom will relaunch them with background-friendly flags when it needs to.
 3. Connect your agent with the snippet the installer printed (`./scripts/show-config.sh --reveal` shows it with the real token), then check everything: `.venv/bin/python scripts/smoke_test.py`.
 
-Options: `./install.sh --port 8810 --host 127.0.0.1 --label ai.backroom.hub --no-service --no-helper --claude-desktop --dry-run`. Remove with `./uninstall.sh` (`--purge` also deletes the venv, token and logs).
+The installer also **hooks Backroom into every MCP client it finds** (Claude Desktop, the ChatGPT app, Claude Code, Cursor, Windsurf, Gemini CLI), backing up each config first, and prints a status line per client. Grok Bot needs one manual step (it is a cloud agent, so it needs the Funnel URL). Options: `--only a,b`, `--skip c`, `--no-clients`, `--port`, `--host`, `--label`, `--no-service`, `--no-helper`, `--dry-run`. Remove with `./uninstall.sh` (takes Backroom out of every client again; `--purge` also deletes the venv, token and logs).
+
+**Full step-by-step manual, including every manual step: [docs/INSTALL.md](docs/INSTALL.md).**
 
 On Linux or without Xcode tools the hub still runs with the CLI and API bots: `./install.sh --no-helper --no-service`, then `.venv/bin/uvicorn hub:app --port 8810`.
 
-### Let Claude Desktop use Backroom too
+### Every client, no loops
 
-`./install.sh --claude-desktop` adds a `backroom` entry (with a backup of the file) that runs `bridge_stdio.py`. The bridge reads the token itself, so it never lands in Claude's config, and sends `X-Backroom-Caller: claude-app`; bots that list that caller in `exclude_for_callers` are skipped, so there are no loops.
+Each client gets `bridge_stdio.py --caller <name>`. The bridge reads the token itself, so it never lands in a client config, and sends `X-Backroom-Caller: <name>`; bots that list that caller in `exclude_for_callers` are skipped, so Claude never ends up asking Claude (or ChatGPT asking ChatGPT, or Grok Bot asking Grok Bot). The three tools are marked read-only, so apps like ChatGPT run them without a per-call approval prompt.
 
 ### Reach it from a cloud agent
 
@@ -92,7 +94,8 @@ The URL becomes `https://<machine>.<tailnet>.ts.net/mcp`. Keep the token secret:
 | `claude` | `claude_cli` | [Claude Code](https://code.claude.com) logged in | Headless `claude -p`, **all tools disabled** |
 | `claude-api` | `anthropic_api` | `ANTHROPIC_API_KEY` | Standby fallback for the CLI |
 | `lmstudio` | `openai_compat` | LM Studio server on `:1234` | Local models |
-| `grok` | `openai_compat` | `XAI_API_KEY` | xAI API |
+| `grok` | `chat_app` | Grok Bot desktop app signed in, Accessibility | Your Grok Bot agents and memory; asked by name only, never in "ask all" |
+| `grok-api` | `openai_compat` | `XAI_API_KEY` | xAI API (not the same thing as `grok`) |
 | `openai` | `openai_compat` | `OPENAI_API_KEY` | OpenAI API |
 
 Bots live in `bots.yaml` (copy a block to add one; any OpenAI-compatible server works). A bot is *active* only while its health check passes; the status page at `/` and the `list_bots` tool show who is up and why not. Keys go in `.secrets/.env`, never in the YAML.
@@ -151,17 +154,19 @@ What changed: adaptive 0.15 s polling instead of fixed sleeps, a single accessib
 - Numbered-list markers are not part of the accessibility text, so a reply's "1." prefixes can be missing.
 - One question at a time per app; a long answer (for example a search through past chats) blocks the next one for that app.
 - Only text answers; attachments and images are ignored.
+- `grok` (the Grok Bot app) hosts the agent that asks, so it refuses to send while the target bot is working or the message box has a draft, and the exchange shows up in that chat. Details in [docs/INSTALL.md](docs/INSTALL.md#the-grok-bot-bot).
 
 ## Layout
 
 ```text
 hub.py             FastAPI + MCP server, bot registry and health checks
-ax_chat.py         Claude / ChatGPT desktop adapter (background Accessibility driver)
-bridge_stdio.py    stdio MCP bridge for Claude Desktop
+ax_chat.py         Claude / ChatGPT / Grok Bot desktop adapter (background Accessibility driver)
+bridge_stdio.py    stdio MCP bridge used by every client (--caller NAME)
 bots.yaml          bot definitions
 helper/            Swift Accessibility helper + build/sign script
 deploy/            launchd plist template
-scripts/           smoke_test.py, bench.py, show-config.sh
+scripts/           clients.py (hook/unhook every client), smoke_test.py, bench.py, show-config.sh
+docs/              INSTALL.md (step-by-step manual)
 tests/             pytest unit tests
 install.sh  uninstall.sh
 ```

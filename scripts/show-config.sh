@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Print the MCP URL and client config snippets. The token is masked unless you pass --reveal.
+# Print the MCP URL and the manual client steps. The token is masked unless you pass --reveal.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -16,17 +16,19 @@ cat <<MSG
   Auth header:             Authorization: Bearer $TOKEN
   (show the real token:    ./scripts/show-config.sh --reveal)
 
-  Any MCP client (Grok Bot, Cursor, ...):
+  Clients on this Mac are hooked up by ./install.sh (re-run it after installing a new one;
+  status: .venv/bin/python scripts/clients.py status). For anything else, any MCP client takes:
     { "mcpServers": { "backroom": { "url": "$URL", "headers": { "Authorization": "Bearer $TOKEN" } } } }
+  or the stdio bridge (no token in the config):
+    { "mcpServers": { "backroom": { "command": "$ROOT/.venv/bin/python", "args": ["$ROOT/bridge_stdio.py", "--caller", "<client-name>"] } } }
 
-  Claude Desktop (so Claude can ask the other bots, no loops):  ./install.sh --claude-desktop
-    { "mcpServers": { "backroom": { "command": "$ROOT/.venv/bin/python", "args": ["$ROOT/bridge_stdio.py"] } } }
-
-  Reach it from the internet (for a cloud agent) with Tailscale Funnel, /mcp only:
-    tailscale funnel --bg --set-path /mcp $PORT
-    -> https://<your-machine>.<tailnet>.ts.net/mcp   (stop with: tailscale funnel --https=443 off)
+  Grok Bot (cloud agent: needs a public URL, one manual step in its UI):
+    1) tailscale funnel --bg --set-path /mcp $PORT        (publishes ONLY /mcp; stop: tailscale funnel --https=443 off)
+    2) Grok Bot > Connect apps > custom MCP server:  https://<your-machine>.<tailnet>.ts.net/mcp
+       headers:  Authorization: Bearer <token>    and    X-Backroom-Caller: grok
 
   Check it:  .venv/bin/python scripts/smoke_test.py $URL
+  Full manual: docs/INSTALL.md
 
 MSG
 [ "$HOST" = 127.0.0.1 ] || echo "  note: listening on $HOST (not only localhost); the token is the only protection."

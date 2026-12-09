@@ -17,6 +17,19 @@ bots:
     timeout_s: 120
     exclude_for_callers: [chatgpt-app]
 
+  # The Grok Bot desktop app. It is also where the calling agent lives, so: it never joins "ask all" (ask for it by
+  # name), it refuses to send while the target bot is working or the composer has a draft, and it is excluded for
+  # callers that identify as grok. `target: main` = the bot tagged "Main Bot"; or put a bot name (e.g. a dedicated
+  # "Backroom" bot, which is the cleanest setup). Switching the visible chat is undone afterwards.
+  - name: grok
+    label: Grok Bot (app instalado)
+    type: chat_app
+    app: grokbot
+    target: main
+    in_all: false
+    timeout_s: 180
+    exclude_for_callers: [grok, grok-bot]
+
   - name: claude
     label: Claude (Claude Code CLI)
     type: claude_cli
@@ -36,8 +49,8 @@ bots:
     model: auto                 # auto = the first loaded chat model
     # no key_env: a local server needs no key
 
-  - name: grok
-    label: Grok (API xAI)
+  - name: grok-api
+    label: Grok API (xAI)
     type: openai_compat
     base_url: https://api.x.ai/v1
     model: grok-4

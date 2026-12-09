@@ -58,6 +58,13 @@ PROFILES = {
         user_prefixes=("You said:", "Você disse:"),
         noise={"Latest response", "Response complete", "Última resposta"},
     ),
+    "grokbot": dict(
+        # The Grok Bot desktop app (it hosts the calling agent too, so it gets extra guards in _ask_sand).
+        kind="sand", bundle="com.anysphere.sand", path="/Applications/Grok Bot.app",
+        launch_args=[], root=None, lock_wait=5,
+        send=["Send message"], stop=[], done=[], new_chat=[],
+        reply_prefixes=(), user_prefixes=(), noise=set(),
+    ),
 }
 
 
@@ -244,6 +251,8 @@ async def ensure_window(p, focus: dict):
             return
         await asyncio.sleep(0.4)
         st = await state(p)
+    if p.get("kind") == "sand":
+        raise RuntimeError("janela do Grok Bot não está acessível (abra o app uma vez na tela do mini)")
     # window not visible to Accessibility: prime once (brief activation), then restore the previous app
     prev = focus["before"]
     focus["primed"] = True
@@ -291,9 +300,167 @@ async def _press_send(p, base_users: int) -> None:
     raise RuntimeError("a mensagem não foi enviada")
 
 
-async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | None = None) -> str:
+# ------------------------------------------------------------------ Grok Bot app ("sand")
+_SAND_TS = re.compile(r"^(.+) (\d{1,2}:\d{2}:\d{2}\s?[AP]M)$")
+_SAND_CLOCK = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?\s?[AP]M$")
+
+
+class SandSnap:
+    """Parsed accessibility dump of the Grok Bot window: selected chat, messages, composer and busy state."""
+    def __init__(self, rows):
+        self.rows = rows
+        self.heading = next((l for d, r, l, v in rows if r == "AXHeading"), "")
+        self.box = next((v for d, r, l, v in rows if r == "AXTextArea" and l == "Prompt"), None)
+        self.has_box = self.box is not None
+        # a draft in progress: text, an attachment list or a reply-to in the composer
+        self.draft = bool((self.box or "").strip()) or any(
+            (r == "AXList" and l == "Attachments") or (r == "AXButton" and l == "Cancel reply") for d, r, l, v in rows)
+        self.working = any(r == "AXStaticText" and v.endswith(" is working") and d <= 12 for d, r, l, v in rows)
+        # messages: groups labelled "<author> <h:mm:ss AM>"
+        self.blocks, i = [], 0
+        while i < len(rows):
+            d, r, l, v = rows[i]
+            m = _SAND_TS.match(l) if r == "AXGroup" else None
+            if not m:
+                i += 1
+                continue
+            j = i + 1
+            while j < len(rows) and rows[j][0] > d:
+                j += 1
+            self.blocks.append((m.group(1), m.group(2), self._text(m.group(1), rows[i + 1:j])))
+            i = j
+        yous = [b for b in self.blocks if b[0] == "You"]
+        self.n_you = len(yous)
+        self.last_you = yous[-1] if yous else None
+        k = max((n for n, b in enumerate(self.blocks) if b[0] == "You"), default=-1)
+        replies = [b[2] for b in self.blocks[k + 1:] if b[2]]
+        self.text = "\n\n".join(replies) or None
+
+    @staticmethod
+    def _text(author, content):
+        out, base, marker = "", None, False
+        for d, r, l, v in content:
+            if r == "AXListMarker":
+                out += "\n" + v.strip() + " "
+                marker = True
+            elif r == "AXStaticText" and v.strip() and v.strip() != author and not _SAND_TS.match(v.strip()) and not _SAND_CLOCK.match(v.strip()):
+                if base is None:
+                    base = d
+                if not out or marker or out.endswith((" ", "\n")) or v.startswith((" ", ",", ".", ";", ":", ")", "!", "?")):
+                    out += v
+                elif d == base:
+                    out += "\n" + v
+                else:
+                    out += v if out[-1:] in "(*`" else " " + v
+                marker = False
+        return out.strip()
+
+
+def _sand_chats(rows):
+    """Sidebar chats: [(name, tags, label)] from buttons labelled 'Name, tag, tag'."""
+    out = []
+    for d, r, l, v in rows:
+        if r == "AXButton" and d in (16, 19) and v == "" and l:
+            name, *tags = [x.strip() for x in l.split(", ")]
+            out.append((name, tags, l))
+    return out
+
+
+async def _sand_snap(p) -> SandSnap:
+    rc, out, _ = await ax(p, "dump")
+    return SandSnap(parse(out))
+
+
+async def _ask_sand(p, query: str, deadline: float, target: str | None) -> str:
+    """Send `query` into one chat of the Grok Bot app and read the answer.
+
+    Guards (this app hosts the caller itself): refuses if the target chat is busy (an agent that is working
+    would never see the question in time; this is also the anti-loop), or if the composer holds a draft."""
+    sn = await _sand_snap(p)
+    if not sn.has_box:
+        raise RuntimeError("não achei o campo de mensagem do Grok Bot (abra um bot na tela do mini)")
+    chats = _sand_chats(sn.rows)
+    want = (target or "main").strip()
+    if want.lower() == "main":
+        pick = next((c for c in chats if "Main Bot" in c[1]), None)
+    else:
+        pick = next((c for c in chats if c[0] == want or c[0].startswith(want)), None)
+    if not pick:
+        raise RuntimeError(f"bot de destino '{want}' não encontrado na lista do Grok Bot")
+    if "Working" in pick[1]:
+        raise RuntimeError(f"o bot '{pick[0]}' está trabalhando agora; não envio a pergunta para não atropelar (anti-loop)")
+    prev_heading = sn.heading
+    switched = False
+    if sn.heading != pick[0]:
+        await ax(p, "press", "~" + pick[0])
+        for _ in range(20):
+            await asyncio.sleep(0.15)
+            sn = await _sand_snap(p)
+            if sn.heading == pick[0] and sn.has_box:
+                break
+        else:
+            raise RuntimeError("não consegui abrir o bot de destino")
+        switched = True
+    try:
+        if sn.working:
+            raise RuntimeError(f"o bot '{pick[0]}' está trabalhando agora; não envio a pergunta (anti-loop)")
+        if sn.draft:
+            raise RuntimeError("há um rascunho em andamento no campo de mensagem do Grok Bot; não vou sobrescrever")
+        base = (sn.n_you, sn.last_you[1] if sn.last_you else None)
+        for _ in range(4):
+            await ax(p, "setinput", query)
+            rc, cur, _ = await ax(p, "getinput")
+            if cur.strip() == query.strip():
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise RuntimeError("não consegui preencher o campo de mensagem")
+        sent = False
+        for _ in range(5):
+            await ax(p, "press", *p["send"])
+            for _ in range(8):
+                await asyncio.sleep(0.25)
+                sn = await _sand_snap(p)
+                if sn.last_you and (sn.n_you, sn.last_you[1]) != base and sn.last_you[2].strip().startswith(query.strip()[:60]):
+                    sent = True
+                    break
+            if sent:
+                break
+        if not sent:
+            await ax(p, "setinput", "")          # do not leave our text sitting in the composer
+            raise RuntimeError("a mensagem não foi enviada")
+        last, stable, text = None, 0, None
+        while time.monotonic() < deadline:
+            sn = await _sand_snap(p)
+            text = sn.text
+            if text and not sn.working:
+                stable = stable + 1 if text == last else 0
+                if stable >= 3:
+                    return text
+            else:
+                stable = 0
+            last = text
+            await asyncio.sleep(0.4)
+        if text:
+            return text + "\n\n[aviso: resposta pode estar incompleta — timeout]"
+        raise RuntimeError("timeout esperando a resposta do Grok Bot")
+    finally:
+        if switched and prev_heading:
+            with contextlib.suppress(Exception):
+                await ax(p, "press", "~" + prev_heading)       # give the user back the chat they were looking at
+
+
+async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | None = None, target: str | None = None) -> str:
     p = PROFILES[name]
-    async with LOCKS.setdefault(name, asyncio.Lock()):
+    lock = LOCKS.setdefault(name, asyncio.Lock())
+    if p.get("lock_wait"):                  # apps that must never queue behind themselves (loop guard)
+        try:
+            await asyncio.wait_for(lock.acquire(), p["lock_wait"])
+        except asyncio.TimeoutError:
+            raise RuntimeError("Grok Bot ocupado com outra consulta do Backroom (anti-loop)") from None
+    else:
+        await lock.acquire()
+    try:
         t0 = time.monotonic()
         deadline = t0 + timeout
         before = await front()
@@ -309,6 +476,8 @@ async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | 
 
         try:
             await ensure_window(p, focus)
+            if p.get("kind") == "sand":
+                return await _ask_sand(p, query, deadline, target)
 
             # 1) an empty conversation with a composer (press New chat only if the current one is not empty)
             sn = await snap(p)
@@ -374,3 +543,5 @@ async def ask(name: str, query: str, timeout: float = 120.0, last_focus: dict | 
             log_focus(focus)
             if last_focus is not None:
                 last_focus.update(focus)
+    finally:
+        lock.release()

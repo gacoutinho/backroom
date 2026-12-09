@@ -226,7 +226,7 @@ async def ask_one(name: str, query: str, timeout: float):
             raise RuntimeError("bot desconhecido")
         if cfg["type"] == "chat_app":
             focus = {}
-            res["answer"] = await ax_chat.ask(cfg.get("app", "claude"), query, timeout, focus)
+            res["answer"] = await ax_chat.ask(cfg.get("app", "claude"), query, timeout, focus, target=cfg.get("target"))
             res["focus"] = {k: focus.get(k) for k in ("before", "after", "seen_during", "target_ever_frontmost", "primed", "restored") if k in focus}
         elif cfg["type"] == "claude_cli":
             res["answer"] = await run_claude(cfg, query, timeout)
@@ -259,7 +259,8 @@ async def ask_bots(query: str, bots: list[str] | None = None, timeout_s: float |
     cfgs = {b["name"]: b for b in load_bots()}
     blocked = blocked_for(caller)
     active = [s["name"] for s in public_status() if s["active"] and s["name"] not in blocked]
-    names = bots or active
+    broadcast = [n for n in active if cfgs.get(n, {}).get("in_all", True)]   # in_all: false = only when asked by name
+    names = bots or broadcast
 
     def run(n):
         if n in blocked:
