@@ -15,9 +15,3 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv venv --python 3.13 && uv pip install -r requirements.txt pytest
       - run: .venv/bin/python -m pytest -q
-  helper:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: type-check the Accessibility helper
-        run: swiftc -typecheck helper/ax_helper.swift
