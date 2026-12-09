@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from mcp.server.fastmcp import Context, FastMCP
 
-import claude_app
+import ax_chat
 from mcp.server.transport_security import TransportSecuritySettings
 
 ROOT = Path(__file__).parent
@@ -132,12 +132,12 @@ async def check_anthropic(cfg, env):
     return True, "", cfg.get("model")
 
 
-async def check_claude_app(cfg, env):
-    ok, reason = await claude_app.health()
+async def check_chat_app(cfg, env):
+    ok, reason = await ax_chat.health(cfg["app"])
     return ok, reason, None
 
 
-CHECKS = {"claude_app": check_claude_app, "claude_cli": check_claude, "openai_compat": check_openai_compat, "anthropic_api": check_anthropic}
+CHECKS = {"chat_app": check_chat_app, "claude_app": check_chat_app, "claude_cli": check_claude, "openai_compat": check_openai_compat, "anthropic_api": check_anthropic}
 
 
 async def run_openai_compat(cfg, query, timeout, env, model):
@@ -201,8 +201,10 @@ async def ask_one(name: str, query: str, timeout: float):
     try:
         if not cfg:
             raise RuntimeError("bot desconhecido")
-        if cfg["type"] == "claude_app":
-            res["answer"] = await claude_app.ask(query, timeout, cfg.get("project"), cfg.get("conversation"))
+        if cfg["type"] in ("chat_app", "claude_app"):
+            focus = {}
+            res["answer"] = await ax_chat.ask(cfg.get("app", "claude"), query, timeout, focus)
+            res["focus"] = {k: focus.get(k) for k in ("before", "after", "seen_during", "target_ever_frontmost", "primed", "restored") if k in focus}
         elif cfg["type"] == "claude_cli":
             res["answer"] = await run_claude(cfg, query, timeout)
         elif cfg["type"] == "openai_compat":

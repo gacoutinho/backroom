@@ -14,23 +14,27 @@ A plain web page at `/` lists each bot with an **ativo** (green) or **inativo** 
 - `POST /api/ask` (and the MCP tool `ask_bots`) fan the question out **in parallel** to the selected bots, or to all active bots.
 - The Claude adapter runs the [Claude Code CLI](https://code.claude.com) in headless mode (`claude -p`) **with all tools disabled**, so it can only answer with text. If the CLI is missing, it can fall back to the Anthropic API when `ANTHROPIC_API_KEY` is set.
 
-## `claude-app`: your real Claude (desktop app)
+## `claude-app` and `chatgpt-app`: your real desktop apps, in the background
 
-The `claude-app` bot talks to the **installed Claude desktop app** on macOS, signed in with your account, so answers come from your Claude with its memory, projects and chats. There are no private APIs or cookies: Backroom drives the app's own UI.
+These bots talk to the **installed Claude and ChatGPT desktop apps** on macOS, signed in with your account, so answers come from your own assistants with their memory, projects and chats. There are no private APIs or cookies: Backroom drives each app's own UI through the macOS Accessibility (AX) API, **without ever bringing the app to the front**.
 
-1. It opens a fresh chat with the app's deep link `claude://claude.ai/new?q=<query>`.
-2. It makes sure the prompt box holds exactly the query, then presses **Send** through the macOS Accessibility API.
-3. It waits until **Stop response** disappears and the reply stops changing, then reads the reply from the accessibility tree.
+For each query (`ax_chat.py`, one profile per app):
 
-The helper is a tiny Swift app, `helper/claude_ax.swift`, built as **Backroom Helper.app** by `helper/build.sh`. It only reads the UI, sets the prompt text and presses Send. It never clicks approval buttons, so any tool or computer-action approval inside Claude stays with you. Requests are serialized because there is one UI, and the default timeout is 120 s.
+1. Press **New chat** (AXPress), then put the query into the prompt box (AXValue) and press **Send** (AXPress). Each step is verified (empty chat, composer content, message really sent) and retried.
+2. Wait until the **Stop** button is gone and the reply stops changing, then read the reply from the accessibility tree.
+3. Log the frontmost app before, during and after the query to `focus.log` (git-ignored). If the target app ever took focus, the previous app is restored.
+
+It never uses `activate` or deep links in the normal path. If the app is hidden or minimized it is un-hidden / un-minimized without activating it. Chromium throttles background windows (replies stall while the window is on another Space), so the adapter starts the apps with `--disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion`. Electron only builds its AX tree after `AXManualAccessibility` / `AXEnhancedUserInterface` are set, which the helper does.
+
+The helper is a tiny Swift app, `helper/ax_helper.swift`, built as **Backroom Helper.app** by `helper/build.sh`. It only reads the UI, sets the prompt text and presses Send / New chat. It never clicks approval or connector buttons, so any tool approval inside the apps stays with you. Requests are serialized (one UI at a time) and the default timeout is 120 s.
 
 Requirements:
 
-- Claude.app is running and signed in.
-- **Backroom Helper** is enabled in *System Settings → Privacy & Security → Accessibility*. macOS asks the first time. The grant is tied to the build, so rebuilding means granting it again.
+- The app is installed (official download only) and signed in.
+- **Backroom Helper** is enabled in *System Settings → Privacy & Security → Accessibility*. The grant is tied to the code signature, so `build.sh` signs with a stable Apple Development / Developer ID identity when one exists (set `BACKROOM_SIGN_IDENTITY` to choose); rebuilds then keep the grant. Ad-hoc signing needs a new grant on every build.
 - Backroom runs in your GUI session as a LaunchAgent, not a LaunchDaemon.
 
-The labels it looks for (Send, Stop response, the reply heading) are matched in English and Portuguese. If the app UI changes, adjust `claude_app.py`.
+Labels are matched in English and Portuguese. If an app's UI changes, adjust the profile in `ax_chat.py`. Every query creates a new chat in the app's history.
 
 ### Two-way: Claude.app can use Backroom too
 
@@ -126,7 +130,7 @@ bots:
     model: auto
 ```
 
-Supported types: `claude_app`, `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI, OpenAI or any OpenAI-compatible server).
+Supported types: `chat_app` (`app: claude` or `app: chatgpt`), `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI, OpenAI or any OpenAI-compatible server).
 
 ## Configuration (environment)
 
