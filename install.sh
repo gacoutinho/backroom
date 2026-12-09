@@ -3,14 +3,14 @@
 # Safe to re-run. Nothing outside this folder and ~/Library/LaunchAgents is touched.
 #
 #   ./install.sh [--port 8810] [--host 127.0.0.1] [--label ai.backroom.hub]
-#                [--no-service] [--no-helper] [--no-clients] [--only a,b] [--skip c] [--dry-run]
+#                [--no-service] [--no-helper] [--no-menubar] [--no-clients] [--only a,b] [--skip c] [--dry-run]
 #   Clients it hooks up by default: claude-desktop, chatgpt, claude-code, cursor, windsurf, gemini (those installed).
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
 
 PORT=8810; HOST=127.0.0.1; LABEL=ai.backroom.hub
-SERVICE=1; HELPER=1; CLIENTS=1; ONLY=""; SKIP=""; DRY=0
+SERVICE=1; HELPER=1; MENUBAR=1; CLIENTS=1; ONLY=""; SKIP=""; DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT="$2"; shift 2 ;;
@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
     --label) LABEL="$2"; shift 2 ;;
     --no-service) SERVICE=0; shift ;;
     --no-helper) HELPER=0; shift ;;
+    --no-menubar) MENUBAR=0; shift ;;
     --no-clients) CLIENTS=0; shift ;;
     --only) ONLY="$2"; shift 2 ;;
     --skip) SKIP="$2"; shift 2 ;;
@@ -113,6 +114,30 @@ MSG
       else
         echo "   Accessibility already granted"
       fi
+    fi
+  fi
+fi
+
+# ---------------------------------------------------------------- 3b. menu-bar app (macOS)
+if [ "$OS" = Darwin ] && [ "$MENUBAR" = 1 ]; then
+  say "Menu-bar app (Backroom.app: ask your bots from the menu bar)"
+  if ! command -v swiftc >/dev/null 2>&1; then
+    warn "swiftc not found: skipping the menu-bar app (run 'xcode-select --install' and re-run, or pass --no-menubar)."
+  elif [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 13 ]; then
+    warn "the menu-bar app needs macOS 13+; skipping."
+  else
+    APPS_DIR="${BACKROOM_APPS_DIR:-$HOME/Applications}"
+    run ./menubar/build.sh
+    if [ "$DRY" != 1 ]; then
+      mkdir -p "$APPS_DIR"
+      osascript -e 'tell application id "dev.backroom.menubar" to quit' >/dev/null 2>&1 || true
+      rm -rf "$APPS_DIR/Backroom.app"
+      ditto menubar/app/Backroom.app "$APPS_DIR/Backroom.app"
+      [ "${BACKROOM_NO_LOGIN:-0}" = 1 ] || "$APPS_DIR/Backroom.app/Contents/MacOS/Backroom" --set-login on || true
+      [ "${BACKROOM_NO_LAUNCH:-0}" = 1 ] || open -g "$APPS_DIR/Backroom.app"
+      echo "   installed $APPS_DIR/Backroom.app (starts at login; look for the bubble icon in the menu bar)"
+    else
+      echo "   [dry-run] would install it to ~/Applications/Backroom.app and enable launch at login"
     fi
   fi
 fi

@@ -66,7 +66,7 @@ Then:
 2. Open the **Claude** and/or **ChatGPT** desktop app and sign in. Backroom will relaunch them with background-friendly flags when it needs to.
 3. Connect your agent with the snippet the installer printed (`./scripts/show-config.sh --reveal` shows it with the real token), then check everything: `.venv/bin/python scripts/smoke_test.py`.
 
-The installer also **hooks Backroom into every MCP client it finds** (Claude Desktop, the ChatGPT app, Claude Code, Cursor, Windsurf, Gemini CLI), backing up each config first, and prints a status line per client. Grok Bot needs one manual step (it is a cloud agent, so it needs the Funnel URL). Options: `--only a,b`, `--skip c`, `--no-clients`, `--port`, `--host`, `--label`, `--no-service`, `--no-helper`, `--dry-run`. Remove with `./uninstall.sh` (takes Backroom out of every client again; `--purge` also deletes the venv, token and logs).
+The installer also **hooks Backroom into every MCP client it finds** (Claude Desktop, the ChatGPT app, Claude Code, Cursor, Windsurf, Gemini CLI), backing up each config first, and prints a status line per client. Grok Bot needs one manual step (it is a cloud agent, so it needs the Funnel URL). Options: `--only a,b`, `--skip c`, `--no-clients`, `--no-menubar`, `--port`, `--host`, `--label`, `--no-service`, `--no-helper`, `--dry-run`. Remove with `./uninstall.sh` (takes Backroom out of every client again; `--purge` also deletes the venv, token and logs).
 
 **Full step-by-step manual, including every manual step: [docs/INSTALL.md](docs/INSTALL.md).**
 
@@ -84,6 +84,10 @@ tailscale funnel --bg --set-path /mcp 8810      # publishes ONLY /mcp
 ```
 
 The URL becomes `https://<machine>.<tailnet>.ts.net/mcp`. Keep the token secret: whoever has it can use your accounts.
+
+### Menu-bar app (Mac)
+
+`install.sh` also builds **Backroom.app** (SwiftUI, ~300 lines, macOS 13+) into `~/Applications` and starts it at login. Click the bubble icon in the menu bar, type a question, pick one bot or *All active bots*, press **Ask** (⌘↩). Every answer card has **Copy** and **Forward to…**, which sends that answer to another bot and shows its take under it. The app only talks to the local hub (`127.0.0.1` + the token in `.secrets/`), so the Accessibility helper does all the app driving and the app itself needs no permission. Skip it with `--no-menubar`; rebuild with `menubar/build.sh`; toggle *Launch at login* in its panel.
 
 ## Supported bots
 
@@ -164,6 +168,7 @@ ax_chat.py         Claude / ChatGPT / Grok Bot desktop adapter (background Acces
 bridge_stdio.py    stdio MCP bridge used by every client (--caller NAME)
 bots.yaml          bot definitions
 helper/            Swift Accessibility helper + build/sign script
+menubar/           Backroom.app, the SwiftUI menu-bar app (ask / pick bot / forward) + build script
 deploy/            launchd plist template
 scripts/           clients.py (hook/unhook every client), smoke_test.py, bench.py, show-config.sh
 docs/              INSTALL.md (step-by-step manual)

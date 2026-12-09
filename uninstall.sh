@@ -26,6 +26,15 @@ if [ "$(uname -s)" = Darwin ]; then
   rm -f "$PLIST" && echo "removed $PLIST"
 fi
 
+if [ "$(uname -s)" = Darwin ]; then
+  APP="${BACKROOM_APPS_DIR:-$HOME/Applications}/Backroom.app"
+  if [ -d "$APP" ]; then
+    "$APP/Contents/MacOS/Backroom" --set-login off >/dev/null 2>&1 || true
+    osascript -e 'tell application id "dev.backroom.menubar" to quit' >/dev/null 2>&1 || true
+    rm -rf "$APP" && echo "removed $APP (and its launch-at-login entry)"
+  fi
+fi
+
 if [ "$CLIENTS" = 1 ] && [ -x .venv/bin/python ]; then
   echo "removing Backroom from the MCP clients (your other settings are left alone; backups are kept)"
   CL_ARGS=()
@@ -35,7 +44,7 @@ if [ "$CLIENTS" = 1 ] && [ -x .venv/bin/python ]; then
 fi
 
 if [ "$PURGE" = 1 ]; then
-  rm -rf .venv helper/app .sandbox .secrets .install.conf .install-state.json focus.log hub.log __pycache__
+  rm -rf .venv helper/app menubar/app .sandbox .secrets .install.conf .install-state.json focus.log hub.log __pycache__
   echo "purged .venv, helper build, .secrets (token), logs"
   echo "If you granted Accessibility to \"Backroom Helper\", remove it in System Settings > Privacy & Security > Accessibility."
 else

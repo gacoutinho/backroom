@@ -41,6 +41,7 @@ Options:
 | `--label ai.backroom.hub` | launchd label of the service |
 | `--no-service` | do not install the launchd agent (run `.venv/bin/uvicorn hub:app` yourself) |
 | `--no-helper` | skip the Accessibility helper (CLI/API bots only) |
+| `--no-menubar` | do not build/install the menu-bar app (`~/Applications/Backroom.app`) |
 | `--no-clients` | do not touch any client config |
 | `--only a,b` / `--skip c` | limit the clients: `claude-desktop`, `chatgpt`, `claude-code`, `cursor`, `windsurf`, `gemini` |
 | `--dry-run` | print what would happen, change nothing |
@@ -86,6 +87,10 @@ args:    /path/to/backroom/bridge_stdio.py --caller <client-name>
 - **Claude Code**: `claude mcp add --scope user backroom -- /path/to/backroom/.venv/bin/python /path/to/backroom/bridge_stdio.py --caller claude-code`
 - **Cursor**: *Settings > MCP > Add new MCP server*, or put the same `mcpServers` entry as Claude Desktop (with `--caller cursor`) in `~/.cursor/mcp.json`.
 - **Any other MCP client**: use the stdio command above, or the HTTP form `{"url": "http://127.0.0.1:8810/mcp", "headers": {"Authorization": "Bearer <token>"}}` (get the token with `cat .secrets/hub_token`).
+
+## Menu-bar app
+
+The installer builds `Backroom.app` (needs macOS 13+ and the Xcode command line tools), copies it to `~/Applications`, enables *launch at login* and opens it. It calls the local hub with the token from `.secrets/hub_token`, so keep the repo outside Desktop/Documents/Downloads (macOS would ask for folder access there). Use: click the bubble icon, type, pick a bot or *All active bots*, **Ask** (⌘↩); **Forward to…** on an answer sends it to another bot. Command line: `Backroom --set-login on|off`, `Backroom --selftest "question" [bot]`. Uninstall removes it and its login item.
 
 ## Accessibility (once)
 

@@ -26,6 +26,9 @@ shots/
 helper/app/
 helper/claude_ax
 
+# built menu-bar app (rebuild with menubar/build.sh)
+menubar/app/
+
 # local install state
 .install.conf
 .ruff_cache/
