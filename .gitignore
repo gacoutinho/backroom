@@ -1,0 +1,23 @@
+# secrets
+.secrets/
+.env
+.env.*
+!.env.example
+hub_token
+*.log
+*.pem
+*.key
+
+# python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# runtime / output
+.sandbox/
+screenshots/
+shots/
+*.png
+
+.DS_Store

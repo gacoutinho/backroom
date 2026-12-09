@@ -1,0 +1,36 @@
+# Cada entrada = um bot. Para adicionar um novo, copie um bloco e ajuste.
+# type: claude_cli | openai_compat | anthropic_api
+# Chaves vêm de .secrets/.env (nunca coloque a chave aqui, só o NOME da variável).
+bots:
+  - name: claude
+    label: Claude (Claude Code CLI)
+    type: claude_cli
+    # binary: /opt/homebrew/bin/claude   # opcional; senão: which claude / ~/.claude/local
+
+  - name: claude-api
+    label: Claude (API Anthropic)
+    type: anthropic_api
+    key_env: ANTHROPIC_API_KEY
+    model: claude-sonnet-4-5
+    fallback_for: claude        # só fica ativo se o "claude" (CLI) estiver inativo
+
+  - name: lmstudio
+    label: LM Studio (local)
+    type: openai_compat
+    base_url: http://localhost:1234/v1
+    model: auto                 # auto = primeiro modelo de chat carregado
+    # sem key_env: servidor local não exige chave
+
+  - name: grok
+    label: Grok (API xAI)
+    type: openai_compat
+    base_url: https://api.x.ai/v1
+    model: grok-4
+    key_env: XAI_API_KEY
+
+  - name: openai
+    label: OpenAI
+    type: openai_compat
+    base_url: https://api.openai.com/v1
+    model: gpt-5
+    key_env: OPENAI_API_KEY

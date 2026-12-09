@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template. Replace PROJECT_DIR and HOME_DIR with absolute paths, and change the
+     Label if you like. Install into ~/Library/LaunchAgents/. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai.example.bot-hub</string>
+  <key>ProgramArguments</key><array>
+    <string>PROJECT_DIR/.venv/bin/uvicorn</string>
+    <string>hub:app</string><string>--host</string><string>0.0.0.0</string><string>--port</string><string>8810</string>
+  </array>
+  <key>WorkingDirectory</key><string>PROJECT_DIR</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>HOME</key><string>HOME_DIR</string>
+  </dict>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>PROJECT_DIR/hub.log</string>
+  <key>StandardErrorPath</key><string>PROJECT_DIR/hub.log</string>
+</dict></plist>

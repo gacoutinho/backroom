@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+mcp<2
+httpx
+pyyaml
