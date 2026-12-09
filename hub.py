@@ -5,7 +5,9 @@ from pathlib import Path
 import httpx, yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
+
+import claude_app
 from mcp.server.transport_security import TransportSecuritySettings
 
 ROOT = Path(__file__).parent
@@ -130,7 +132,12 @@ async def check_anthropic(cfg, env):
     return True, "", cfg.get("model")
 
 
-CHECKS = {"claude_cli": check_claude, "openai_compat": check_openai_compat, "anthropic_api": check_anthropic}
+async def check_claude_app(cfg, env):
+    ok, reason = await claude_app.health()
+    return ok, reason, None
+
+
+CHECKS = {"claude_app": check_claude_app, "claude_cli": check_claude, "openai_compat": check_openai_compat, "anthropic_api": check_anthropic}
 
 
 async def run_openai_compat(cfg, query, timeout, env, model):
@@ -194,7 +201,9 @@ async def ask_one(name: str, query: str, timeout: float):
     try:
         if not cfg:
             raise RuntimeError("bot desconhecido")
-        if cfg["type"] == "claude_cli":
+        if cfg["type"] == "claude_app":
+            res["answer"] = await claude_app.ask(query, timeout, cfg.get("project"), cfg.get("conversation"))
+        elif cfg["type"] == "claude_cli":
             res["answer"] = await run_claude(cfg, query, timeout)
         elif cfg["type"] == "openai_compat":
             res["answer"] = await run_openai_compat(cfg, query, timeout, env, STATE[name]["_model"])
@@ -209,13 +218,45 @@ async def ask_one(name: str, query: str, timeout: float):
     return res
 
 
-async def ask_bots(query: str, bots: list[str] | None = None, timeout_s: float | None = None):
+CALLER_HEADER = "x-backroom-caller"
+
+
+def blocked_for(caller: str | None) -> set[str]:
+    """Bots a caller may not reach (avoids loops, e.g. Claude.app asking itself)."""
+    if not caller:
+        return set()
+    return {b["name"] for b in load_bots() if caller in (b.get("exclude_for_callers") or [])}
+
+
+async def ask_bots(query: str, bots: list[str] | None = None, timeout_s: float | None = None,
+                   caller: str | None = None):
     await refresh_all()
-    timeout = float(timeout_s or DEFAULT_TIMEOUT)
-    active = [s["name"] for s in public_status() if s["active"]]
+    cfgs = {b["name"]: b for b in load_bots()}
+    blocked = blocked_for(caller)
+    active = [s["name"] for s in public_status() if s["active"] and s["name"] not in blocked]
     names = bots or active
-    results = await asyncio.gather(*(ask_one(n, query, timeout) if n in active else _inactive(n) for n in names))
+
+    def run(n):
+        if n in blocked:
+            return _const({"bot": n, "answer": None, "latency_ms": None,
+                           "error": f"bloqueado para o chamador '{caller}' (evita loop)"})
+        if n not in active:
+            return _inactive(n)
+        t = float(timeout_s or cfgs.get(n, {}).get("timeout_s") or DEFAULT_TIMEOUT)
+        return ask_one(n, query, t)
+    results = await asyncio.gather(*(run(n) for n in names))
     return {"query": query, "results": list(results)}
+
+
+async def _const(v):
+    return v
+
+
+def caller_from_ctx(ctx: Context | None) -> str | None:
+    try:
+        return ctx.request_context.request.headers.get(CALLER_HEADER)
+    except Exception:
+        return None
 
 
 async def _inactive(n):
@@ -237,16 +278,17 @@ async def list_bots() -> list[dict]:
 
 
 @mcp.tool(name="ask_bots")
-async def ask_bots_mcp(query: str, bots: list[str] | None = None) -> dict:
-    """Envia a pergunta em paralelo a todos os bots ativos (ou só aos listados) e devolve as respostas lado a lado."""
-    return await ask_bots(query, bots)
+async def ask_bots_mcp(query: str, bots: list[str] | None = None, ctx: Context = None) -> dict:
+    """Envia a pergunta em paralelo a todos os bots ativos (ou só aos listados) e devolve as respostas lado a lado.
+    O bot claude-app (o app do Claude instalado, com a memória e as conversas do dono) pode levar até ~2 min."""
+    return await ask_bots(query, bots, caller=caller_from_ctx(ctx))
 
 
 
 @mcp.tool()
-async def ask_bot(bot: str, query: str) -> dict:
-    """Envia a pergunta a um único bot (por nome, ver list_bots)."""
-    r = await ask_bots(query, [bot])
+async def ask_bot(bot: str, query: str, ctx: Context = None) -> dict:
+    """Envia a pergunta a um único bot (por nome, ver list_bots). Ex.: bot="claude-app" fala com o app do Claude instalado."""
+    r = await ask_bots(query, [bot], caller=caller_from_ctx(ctx))
     return r["results"][0]
 
 
@@ -308,11 +350,11 @@ async def api_bots():
 
 
 @app.post("/api/ask")
-async def api_ask(body: dict):
+async def api_ask(body: dict, request: Request):
     query = (body.get("query") or "").strip()
     if not query:
         return JSONResponse({"error": "query vazio"}, status_code=400)
-    return await ask_bots(query, body.get("bots"), body.get("timeout_s"))
+    return await ask_bots(query, body.get("bots"), body.get("timeout_s"), caller=request.headers.get(CALLER_HEADER))
 
 
 app.mount("/", mcp.streamable_http_app())   # serve /mcp

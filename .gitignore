@@ -21,3 +21,7 @@ shots/
 *.png
 
 .DS_Store
+
+# built Accessibility helper (rebuild with helper/build.sh)
+helper/app/
+helper/claude_ax

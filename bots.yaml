@@ -1,7 +1,15 @@
 # Cada entrada = um bot. Para adicionar um novo, copie um bloco e ajuste.
-# type: claude_cli | openai_compat | anthropic_api
+# type: claude_app | claude_cli | openai_compat | anthropic_api
 # Chaves vêm de .secrets/.env (nunca coloque a chave aqui, só o NOME da variável).
 bots:
+  - name: claude-app
+    label: Claude (app instalado)
+    type: claude_app            # drives the installed Claude desktop app (macOS Accessibility)
+    timeout_s: 120
+    exclude_for_callers: [claude-app]   # Claude.app calling Backroom can't ask itself (no loops)
+    # project: <project-uuid>   # optional: ask inside a Claude project
+    # conversation: <chat-uuid> # optional: continue a specific chat
+
   - name: claude
     label: Claude (Claude Code CLI)
     type: claude_cli

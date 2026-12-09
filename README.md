@@ -14,6 +14,41 @@ A plain web page at `/` lists each bot with an **ativo** (green) or **inativo** 
 - `POST /api/ask` (and the MCP tool `ask_bots`) fan the question out **in parallel** to the selected bots, or to all active bots.
 - The Claude adapter runs the [Claude Code CLI](https://code.claude.com) in headless mode (`claude -p`) **with all tools disabled**, so it can only answer with text. If the CLI is missing, it can fall back to the Anthropic API when `ANTHROPIC_API_KEY` is set.
 
+## `claude-app`: your real Claude (desktop app)
+
+The `claude-app` bot talks to the **installed Claude desktop app** on macOS, signed in with your account, so answers come from your Claude with its memory, projects and chats. There are no private APIs or cookies: Backroom drives the app's own UI.
+
+1. It opens a fresh chat with the app's deep link `claude://claude.ai/new?q=<query>`.
+2. It makes sure the prompt box holds exactly the query, then presses **Send** through the macOS Accessibility API.
+3. It waits until **Stop response** disappears and the reply stops changing, then reads the reply from the accessibility tree.
+
+The helper is a tiny Swift app, `helper/claude_ax.swift`, built as **Backroom Helper.app** by `helper/build.sh`. It only reads the UI, sets the prompt text and presses Send. It never clicks approval buttons, so any tool or computer-action approval inside Claude stays with you. Requests are serialized because there is one UI, and the default timeout is 120 s.
+
+Requirements:
+
+- Claude.app is running and signed in.
+- **Backroom Helper** is enabled in *System Settings → Privacy & Security → Accessibility*. macOS asks the first time. The grant is tied to the build, so rebuilding means granting it again.
+- Backroom runs in your GUI session as a LaunchAgent, not a LaunchDaemon.
+
+The labels it looks for (Send, Stop response, the reply heading) are matched in English and Portuguese. If the app UI changes, adjust `claude_app.py`.
+
+### Two-way: Claude.app can use Backroom too
+
+`bridge_stdio.py` is a stdio MCP server for Claude Desktop. It reads the token from `.secrets/` itself, so the token never goes into Claude's config. Add this to `~/Library/Application Support/Claude/claude_desktop_config.json`, keeping your other entries, and restart Claude:
+
+```json
+{
+  "mcpServers": {
+    "backroom": {
+      "command": "/path/to/backroom/.venv/bin/python",
+      "args": ["/path/to/backroom/bridge_stdio.py"]
+    }
+  }
+}
+```
+
+The bridge marks its requests with `X-Backroom-Caller: claude-app`. Bots listing that caller in `exclude_for_callers` (here, `claude-app` itself) are skipped, so Claude never ends up asking itself in a loop.
+
 ## Quick start
 
 ```bash
@@ -91,7 +126,7 @@ bots:
     model: auto
 ```
 
-Supported types: `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI, OpenAI or any OpenAI-compatible server).
+Supported types: `claude_app`, `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI, OpenAI or any OpenAI-compatible server).
 
 ## Configuration (environment)
 
@@ -110,11 +145,12 @@ The legacy `BOT_HUB_*` names are still accepted as fallbacks.
 - **Do not expose the hub publicly (tunnel, Funnel, port forwarding) without the token.** Anyone who can reach it and has the token can use your bots and your subscriptions/API keys.
 - The status page `/` has no auth and shows bot names and status only. Keep it on a private network.
 - The Claude CLI runs with `--tools ""`, no MCP servers, no skills and an empty working directory. It can only reply with text and cannot run commands or edit files. User queries are passed on stdin, never through a shell.
+- **`claude-app` acts as you.** Anyone holding the token can ask your real Claude, which can see your memory and chats. If you expose `/mcp` publicly, treat the token like a password and keep Claude's permission mode on manual approval.
 - Secrets live in `.secrets/` (git-ignored): `hub_token` and an optional `.env`.
 
 ## Em português
 
-O Backroom é um hub local que deixa um assistente (como o Grok Bot) perguntar a vários bots de IA (Claude, LM Studio, Grok, OpenAI) ao mesmo tempo, como um "mecanismo de busca", e receber as respostas lado a lado. A página `/` mostra quais bots estão ativos. As rotas `/api` e `/mcp` exigem o token; não exponha o hub publicamente sem ele.
+O Backroom é um hub local que deixa um assistente (como o Grok Bot) perguntar a vários bots de IA (Claude, LM Studio, Grok, OpenAI) ao mesmo tempo, como um "mecanismo de busca", e receber as respostas lado a lado. O bot `claude-app` conversa com o app do Claude instalado no Mac (com a sua conta e a sua memória), e o `bridge_stdio.py` deixa o próprio Claude.app usar o Backroom, sem loop. A página `/` mostra quais bots estão ativos. As rotas `/api` e `/mcp` exigem o token; não exponha o hub publicamente sem ele.
 
 ## License
 
