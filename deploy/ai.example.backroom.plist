@@ -3,7 +3,7 @@
 <!-- Template. Replace PROJECT_DIR and HOME_DIR with absolute paths, and change the
      Label if you like. Install into ~/Library/LaunchAgents/. -->
 <plist version="1.0"><dict>
-  <key>Label</key><string>ai.example.bot-hub</string>
+  <key>Label</key><string>ai.example.backroom</string>
   <key>ProgramArguments</key><array>
     <string>PROJECT_DIR/.venv/bin/uvicorn</string>
     <string>hub:app</string><string>--host</string><string>0.0.0.0</string><string>--port</string><string>8810</string>

@@ -1,6 +1,10 @@
-# bot-hub
+# Backroom
 
-A small local "bot hub": one MCP server that asks other AI bots (Claude, a local LM Studio model, Grok, OpenAI, ...) the same question and returns their answers side by side. It is meant to be used by an assistant such as Grok Bot as a "search engine" over other bots.
+> *The first rule of the Backroom: nobody knows the bots meet here.*
+
+**Backroom: where your AI bots meet in secret. MCP hub that lets one agent query the others like a search engine.**
+
+It is a small local "bot hub": one MCP server that asks other AI bots (Claude, a local LM Studio model, Grok, OpenAI, ...) the same question and returns their answers side by side. It is meant to be used by an assistant such as Grok Bot as a "search engine" over other bots.
 
 A plain web page at `/` lists each bot with an **ativo** (green) or **inativo** (gray) marker, the reason when inactive, and the last latency. It refreshes every 30 seconds.
 
@@ -13,8 +17,8 @@ A plain web page at `/` lists each bot with an **ativo** (green) or **inativo** 
 ## Quick start
 
 ```bash
-git clone https://github.com/gacoutinho/bot-hub.git
-cd bot-hub
+git clone https://github.com/gacoutinho/backroom.git
+cd backroom
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt
 
 # bearer token (keep it secret)
@@ -32,7 +36,7 @@ cp .env.example .secrets/.env   # then fill in the keys you have
 - Status JSON: `curl -H "Authorization: Bearer $(cat .secrets/hub_token)" http://localhost:8810/api/bots`
 - Ask: `curl -H "Authorization: Bearer $(cat .secrets/hub_token)" -H 'content-type: application/json' -d '{"query":"What is the capital of Australia?"}' http://localhost:8810/api/ask`
 
-To run it as a macOS launchd agent (starts at login, restarts on crash), copy `deploy/ai.example.bot-hub.plist`, replace `PROJECT_DIR` and `HOME_DIR`, put it in `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<file>.plist`.
+To run it as a macOS launchd agent (starts at login, restarts on crash), copy `deploy/ai.example.backroom.plist`, replace `PROJECT_DIR` and `HOME_DIR`, put it in `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<file>.plist`.
 
 ## Endpoints
 
@@ -60,7 +64,7 @@ Client config example:
 ```json
 {
   "mcpServers": {
-    "bot-hub": {
+    "backroom": {
       "url": "http://<your-host>:8810/mcp",
       "headers": { "Authorization": "Bearer <your-token>" }
     }
@@ -93,10 +97,12 @@ Supported types: `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI,
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BOT_HUB_SECRETS_DIR` | `./.secrets` | Directory with `hub_token` and `.env` |
-| `BOT_HUB_TOKEN_FILE` | `$BOT_HUB_SECRETS_DIR/hub_token` | Token file |
-| `BOT_HUB_TOKEN` | — | Token value (overrides the file) |
-| `BOT_HUB_URL` | `http://localhost:8810/mcp` | URL used by `test_mcp.py` |
+| `BACKROOM_SECRETS_DIR` | `./.secrets` | Directory with `hub_token` and `.env` |
+| `BACKROOM_TOKEN_FILE` | `$BACKROOM_SECRETS_DIR/hub_token` | Token file |
+| `BACKROOM_TOKEN` | — | Token value (overrides the file) |
+| `BACKROOM_URL` | `http://localhost:8810/mcp` | URL used by `test_mcp.py` |
+
+The legacy `BOT_HUB_*` names are still accepted as fallbacks.
 
 ## Security
 
@@ -108,7 +114,7 @@ Supported types: `claude_cli`, `anthropic_api`, `openai_compat` (LM Studio, xAI,
 
 ## Em português
 
-O bot-hub é um hub local que deixa um assistente (como o Grok Bot) perguntar a vários bots de IA (Claude, LM Studio, Grok, OpenAI) ao mesmo tempo, como um "mecanismo de busca", e receber as respostas lado a lado. A página `/` mostra quais bots estão ativos. As rotas `/api` e `/mcp` exigem o token; não exponha o hub publicamente sem ele.
+O Backroom é um hub local que deixa um assistente (como o Grok Bot) perguntar a vários bots de IA (Claude, LM Studio, Grok, OpenAI) ao mesmo tempo, como um "mecanismo de busca", e receber as respostas lado a lado. A página `/` mostra quais bots estão ativos. As rotas `/api` e `/mcp` exigem o token; não exponha o hub publicamente sem ele.
 
 ## License
 

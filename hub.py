@@ -1,4 +1,4 @@
-"""Bot hub: o Grok Bot consulta outros bots (Claude, LM Studio, ...) como um "mecanismo de busca"."""
+"""Backroom: where your AI bots meet in secret. MCP hub that lets one agent query the others like a search engine."""
 import asyncio, contextlib, html, os, secrets, shutil, time
 from pathlib import Path
 
@@ -9,8 +9,12 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 ROOT = Path(__file__).parent
-# Overridable via env: BOT_HUB_SECRETS_DIR, BOT_HUB_TOKEN_FILE, BOT_HUB_TOKEN
-SECRETS = Path(os.environ.get("BOT_HUB_SECRETS_DIR") or ROOT / ".secrets")
+def env_opt(name: str) -> str | None:
+    """Read BACKROOM_<name>, falling back to the legacy BOT_HUB_<name>."""
+    return os.environ.get(f"BACKROOM_{name}") or os.environ.get(f"BOT_HUB_{name}") or None
+
+
+SECRETS = Path(env_opt("SECRETS_DIR") or ROOT / ".secrets")
 SANDBOX = ROOT / ".sandbox"          # diretório vazio, cwd do Claude CLI
 SANDBOX.mkdir(exist_ok=True)
 DEFAULT_TIMEOUT = 90.0
@@ -31,9 +35,9 @@ def load_env() -> dict:
 
 
 def load_token() -> str:
-    if os.environ.get("BOT_HUB_TOKEN"):
-        return os.environ["BOT_HUB_TOKEN"].strip()
-    return Path(os.environ.get("BOT_HUB_TOKEN_FILE") or SECRETS / "hub_token").read_text().strip()
+    if env_opt("TOKEN"):
+        return env_opt("TOKEN").strip()
+    return Path(env_opt("TOKEN_FILE") or SECRETS / "hub_token").read_text().strip()
 
 
 def load_bots() -> list[dict]:
@@ -221,7 +225,7 @@ async def _inactive(n):
 
 
 # ---------------- MCP ----------------
-mcp = FastMCP("bot-hub", stateless_http=True, json_response=True,
+mcp = FastMCP("backroom", stateless_http=True, json_response=True,
               transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
               instructions="Consulta outros bots de IA (Claude, LM Studio, ...) como mecanismo de busca e devolve as respostas lado a lado.")
 
@@ -260,7 +264,7 @@ async def lifespan(app):
         task.cancel()
 
 
-app = FastAPI(title="bot-hub", lifespan=lifespan)
+app = FastAPI(title="Backroom", lifespan=lifespan)
 
 
 class Auth:
@@ -292,9 +296,9 @@ async def index():
         rows.append(f"<tr><td>{html.escape(s['label'])}<br><small>{html.escape(s['name'])}</small></td><td>{mark}</td>"
                     f"<td>{extra}{err}</td><td>{lat}</td></tr>")
     return f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="refresh" content="30">
-<title>Bot hub</title><style>body{{font:16px system-ui;margin:2rem auto;max-width:760px;padding:0 1rem}}
-td,th{{padding:.5rem 1rem;text-align:left;border-bottom:1px solid #ddd}}small{{color:#888}}</style></head><body>
-<h1>Bot hub</h1><table><tr><th>Bot</th><th>Status</th><th>Motivo</th><th>Latência</th></tr>{''.join(rows)}</table>
+<title>Backroom</title><style>body{{font:16px system-ui;margin:2rem auto;max-width:760px;padding:0 1rem;background:#111;color:#ddd}}
+td,th{{padding:.5rem 1rem;text-align:left;border-bottom:1px solid #333}}small{{color:#888}}h1{{margin-bottom:.2rem;letter-spacing:.08em}}</style></head><body>
+<h1>Backroom</h1><p><small>The first rule of the Backroom: nobody knows the bots meet here.</small></p><table><tr><th>Bot</th><th>Status</th><th>Motivo</th><th>Latência</th></tr>{''.join(rows)}</table>
 <p><small>Atualiza a cada 30s · {time.strftime('%d/%m/%Y %H:%M:%S')}</small></p></body></html>"""
 
 

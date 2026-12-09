@@ -2,8 +2,8 @@ import asyncio, os, sys, json
 from pathlib import Path
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
-URL = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BOT_HUB_URL", "http://localhost:8810/mcp")
-tok = os.environ.get("BOT_HUB_TOKEN") or (Path(__file__).parent / ".secrets/hub_token").read_text().strip()
+URL = sys.argv[1] if len(sys.argv) > 1 else (os.environ.get("BACKROOM_URL") or os.environ.get("BOT_HUB_URL") or "http://localhost:8810/mcp")
+tok = os.environ.get("BACKROOM_TOKEN") or os.environ.get("BOT_HUB_TOKEN") or (Path(__file__).parent / ".secrets/hub_token").read_text().strip()
 async def main():
     async with streamablehttp_client(URL, headers={"Authorization": f"Bearer {tok}"}) as (r, w, _):
         async with ClientSession(r, w) as s:
